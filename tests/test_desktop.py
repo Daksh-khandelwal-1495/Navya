@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from navya.approvals import ApprovalRequest
+from navya.audit import AuditLogger
+from navya.config import Settings
+from navya.controller import TaskController
+from navya.policy import PolicyEngine
+from navya.registry import ToolRegistry
+from navya.schemas import RiskLevel, TaskPlan, TaskState, ToolCall
+from navya.tools.desktop import (
+    DesktopAccessError,
+    DesktopService,
+    register_desktop_tools,
+)
+
+
+class FakeBackend:
+    def __init__(self, foreground: str = "Untitled - Notepad") -> None:
+        self.foreground = foreground
+        self.calls: list[tuple] = []
+
+    def launch(self, executable: str) -> None:
+        self.calls.append(("launch", executable))
+
+    def foreground_title(self) -> str | None:
+        return self.foreground
+
+    def list_controls(self, window_title: str) -> list[dict[str, str]]:
+        self.calls.append(("list", window_title))
+        return [{"name": "Text editor", "control_type": "Edit"}]
+
+    def click(self, window_title: str, control_name: str) -> None:
+        self.calls.append(("click", window_title, control_name))
+
+    def type_text(self, window_title: str, control_name: str, text: str) -> None:
+        self.calls.append(("type", window_title, control_name, text))
+
+
+def make_service(backend: FakeBackend | None = None, admin: bool = False):
+    backend = backend or FakeBackend()
+    service = DesktopService(
+        backend,
+        allowed_apps={"notepad": "notepad.exe", "calculator": "calc.exe"},
+        is_admin=lambda: admin,
+    )
+    return service, backend
+
+
+def test_open_allowlisted_app_launches_executable() -> None:
+    service, backend = make_service()
+    service.open_app("Notepad")
+    assert backend.calls == [("launch", "notepad.exe")]
+
+
+@pytest.mark.parametrize("app", ["cmd", "powershell", "notepad.exe && calc", "..\\evil", "C:\\x.exe"])
+def test_non_allowlisted_app_rejected(app: str) -> None:
+    service, backend = make_service()
+    with pytest.raises(DesktopAccessError):
+        service.open_app(app)
+    assert backend.calls == []
+
+
+def test_refuses_to_act_when_elevated() -> None:
+    service, backend = make_service(admin=True)
+    with pytest.raises(DesktopAccessError, match="administrator"):
+        service.open_app("notepad")
+    assert backend.calls == []
+
+
+def test_inspect_only_allowlisted_app_windows() -> None:
+    service, _ = make_service()
+    controls = service.inspect_window("Untitled - Notepad")
+    assert controls == [{"name": "Text editor", "control_type": "Edit"}]
+    with pytest.raises(DesktopAccessError):
+        service.inspect_window("Bank - Chrome")
+
+
+def test_click_and_type_require_matching_foreground_window() -> None:
+    service, backend = make_service(FakeBackend(foreground="Some Other App"))
+    with pytest.raises(DesktopAccessError, match="foreground"):
+        service.click("Untitled - Notepad", "Text editor")
+    with pytest.raises(DesktopAccessError, match="foreground"):
+        service.type_text("Untitled - Notepad", "Text editor", "hi")
+    assert not any(c[0] in {"click", "type"} for c in backend.calls)
+
+
+def test_click_and_type_work_when_window_matches() -> None:
+    service, backend = make_service()
+    service.click("Untitled - Notepad", "Text editor")
+    service.type_text("Untitled - Notepad", "Text editor", "hello")
+    assert ("click", "Untitled - Notepad", "Text editor") in backend.calls
+    assert ("type", "Untitled - Notepad", "Text editor", "hello") in backend.calls
+
+
+def test_password_fields_are_refused() -> None:
+    service, backend = make_service()
+    with pytest.raises(DesktopAccessError, match="credential"):
+        service.type_text("Untitled - Notepad", "Password", "hunter2")
+    assert not any(c[0] == "type" for c in backend.calls)
+
+
+def test_tool_risks() -> None:
+    service, _ = make_service()
+    registry = ToolRegistry()
+    register_desktop_tools(registry, service)
+    assert registry.get("desktop.inspect_window").risk is RiskLevel.READ_ONLY
+    for name in ("desktop.open_app", "desktop.click", "desktop.type_text"):
+        assert registry.get(name).risk is RiskLevel.INTERACTIVE
+
+
+def controller_for(tmp_path: Path, backend: FakeBackend, dry_run: bool, approver=None):
+    service, _ = make_service(backend)
+    registry = ToolRegistry()
+    register_desktop_tools(registry, service)
+    settings = Settings(data_dir=tmp_path / "d", dry_run=dry_run)
+    return TaskController(
+        settings, registry, PolicyEngine(), AuditLogger(tmp_path / "a.jsonl"), approver=approver
+    )
+
+
+def open_plan() -> TaskPlan:
+    return TaskPlan(
+        goal="Open Notepad",
+        summary="s",
+        steps=[ToolCall(name="desktop.open_app", arguments={"app": "notepad"}, expected_outcome="x")],
+    )
+
+
+def test_dry_run_never_touches_desktop(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    result = controller_for(tmp_path, backend, dry_run=True).run(open_plan())
+    assert result.state is TaskState.COMPLETED
+    assert result.results[0].skipped is True
+    assert backend.calls == []
+
+
+def test_live_open_requires_and_uses_approval(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    seen: list[ApprovalRequest] = []
+
+    def approver(request: ApprovalRequest) -> bool:
+        seen.append(request)
+        return True
+
+    result = controller_for(tmp_path, backend, dry_run=False, approver=approver).run(open_plan())
+    assert result.state is TaskState.COMPLETED
+    assert backend.calls == [("launch", "notepad.exe")]
+    assert seen and seen[0].tool_name == "desktop.open_app"
+
+
+def test_live_without_approval_does_not_launch(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    result = controller_for(tmp_path, backend, dry_run=False).run(open_plan())
+    assert result.state is TaskState.NEEDS_USER_INPUT
+    assert backend.calls == []
+
+
+def test_app_name_must_appear_in_goal(tmp_path: Path) -> None:
+    backend = FakeBackend()
+    plan = TaskPlan(
+        goal="Tidy my notes",
+        summary="s",
+        steps=[ToolCall(name="desktop.open_app", arguments={"app": "calculator"}, expected_outcome="x")],
+    )
+    result = controller_for(tmp_path, backend, dry_run=False, approver=lambda _r: True).run(plan)
+    assert result.state is TaskState.FAILED
+    assert backend.calls == []

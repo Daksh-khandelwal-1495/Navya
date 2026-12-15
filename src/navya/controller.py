@@ -200,7 +200,7 @@ class TaskController:
                 (
                     field
                     for field in definition.goal_bound_fields
-                    if str(getattr(arguments, field, "")) not in plan.goal
+                    if str(getattr(arguments, field, "")).lower() not in plan.goal.lower()
                 ),
                 None,
             )

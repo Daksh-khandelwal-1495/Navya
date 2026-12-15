@@ -20,6 +20,7 @@ from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.tools.browser import BrowserService, register_browser_tool
+from navya.tools.desktop import DesktopService, PywinautoBackend, register_desktop_tools
 from navya.tools.screenshot import (
     ScreenshotService,
     cleanup_screenshots,
@@ -65,6 +66,7 @@ def build_controller(
     )
     register_system_tools(registry)
     register_window_tool(registry)
+    register_desktop_tools(registry, DesktopService(PywinautoBackend()))
     assert settings.workspace_root is not None
     register_workspace_tools(registry, WorkspaceService(settings.workspace_root))
     register_screenshot_tool(registry, ScreenshotService(settings.data_dir / "screenshots"))

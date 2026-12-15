@@ -1,0 +1,126 @@
+"""Read-only browser inspection through a dedicated Playwright profile."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class BrowserAccessError(ValueError):
+    """Raised when a requested browser operation is outside the MVP contract."""
+
+
+class BrowserReadArguments(BaseModel):
+    """Typed input for inspecting a user-requested HTTP(S) page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1, max_length=2_048)
+
+
+class BrowserLocator(Protocol):
+    """Subset of Playwright's locator interface used for inspection."""
+
+    def inner_text(self) -> str:
+        """Return visible text for one locator."""
+
+    def all_inner_texts(self) -> list[str]:
+        """Return visible text for all matched locators."""
+
+
+class BrowserPage(Protocol):
+    """Subset of a browser page required by the read-only adapter."""
+
+    def goto(self, url: str, wait_until: str) -> Any:
+        """Navigate to one user-requested page."""
+
+    def title(self) -> str:
+        """Return the page title."""
+
+    def locator(self, selector: str) -> BrowserLocator:
+        """Return a DOM locator for read-only text extraction."""
+
+
+class BrowserContext(Protocol):
+    """Subset of a Playwright browser context required by Navya."""
+
+    def new_page(self) -> BrowserPage:
+        """Create a page in the dedicated context."""
+
+    def close(self) -> None:
+        """Close the context after the requested inspection."""
+
+
+class Chromium(Protocol):
+    """Subset of Playwright's Chromium browser launcher."""
+
+    def launch_persistent_context(self, **kwargs: object) -> BrowserContext:
+        """Launch an isolated persistent context."""
+
+
+class PlaywrightSession(Protocol):
+    """Subset of a Playwright session required by this adapter."""
+
+    chromium: Chromium
+
+
+def create_sync_playwright() -> AbstractContextManager[PlaywrightSession]:
+    """Import Playwright lazily so tests and non-browser commands stay lightweight."""
+
+    try:
+        from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError(
+            "Browser support requires the Playwright package and Chromium installation."
+        ) from exc
+    return cast(AbstractContextManager[PlaywrightSession], sync_playwright())
+
+
+class BrowserService:
+    """Inspects user-requested pages without click, submit, upload, or download tools."""
+
+    def __init__(
+        self,
+        profile_dir: Path,
+        playwright_factory: Callable[[], AbstractContextManager[PlaywrightSession]] = create_sync_playwright,
+        max_visible_text_chars: int = 20_000,
+    ) -> None:
+        if max_visible_text_chars < 1:
+            raise ValueError("max_visible_text_chars must be at least 1")
+        self.profile_dir = profile_dir.resolve()
+        self._playwright_factory = playwright_factory
+        self.max_visible_text_chars = max_visible_text_chars
+
+    def inspect(self, arguments: BrowserReadArguments) -> dict[str, object]:
+        """Open one HTTP(S) URL and extract only read-only visible page metadata."""
+
+        self._validate_url(arguments.url)
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        with self._playwright_factory() as playwright:
+            context = playwright.chromium.launch_persistent_context(
+                user_data_dir=str(self.profile_dir),
+                accept_downloads=False,
+                headless=False,
+            )
+            try:
+                page = context.new_page()
+                page.goto(arguments.url, wait_until="domcontentloaded")
+                return {
+                    "url": arguments.url,
+                    "title": page.title(),
+                    "headings": page.locator("h1, h2, h3, h4, h5, h6").all_inner_texts(),
+                    "visible_text": page.locator("body").inner_text()[: self.max_visible_text_chars],
+                }
+            finally:
+                context.close()
+
+    @staticmethod
+    def _validate_url(url: str) -> None:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise BrowserAccessError("Only HTTP or HTTPS URLs may be inspected.")

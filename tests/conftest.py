@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+
+from navya.audit import AuditLogger
+from navya.config import Settings
+from navya.policy import PolicyEngine
+from navya.registry import ToolDefinition, ToolRegistry
+from navya.schemas import RiskLevel
+
+
+class MessageArguments(BaseModel):
+    message: str
+
+
+@pytest.fixture
+def runtime_factory(tmp_path: Path):
+    def factory(*, dry_run: bool = True, max_steps: int = 8, timeout: float = 0.2):
+        settings = Settings(
+            data_dir=tmp_path / "data",
+            dry_run=dry_run,
+            max_steps=max_steps,
+            tool_timeout_seconds=timeout,
+        )
+        return (
+            settings,
+            ToolRegistry(),
+            PolicyEngine(),
+            AuditLogger(settings.data_dir / "audit.jsonl"),
+        )
+
+    return factory
+
+
+def definition(
+    name: str = "test.echo",
+    risk: RiskLevel = RiskLevel.READ_ONLY,
+    handler: Any | None = None,
+    timeout_seconds: float | None = None,
+) -> ToolDefinition:
+    return ToolDefinition(
+        name=name,
+        description="test tool",
+        input_model=MessageArguments,
+        risk=risk,
+        handler=handler or (lambda arguments: {"message": arguments.message}),
+        timeout_seconds=timeout_seconds,
+    )

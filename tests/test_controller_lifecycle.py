@@ -212,3 +212,38 @@ def test_timeout_does_not_block_for_slow_handler(runtime_factory) -> None:
 
     assert result.state is TaskState.FAILED
     assert time.monotonic() - start < 0.25
+
+
+def test_deterministic_value_errors_are_not_retried(runtime_factory) -> None:
+    attempts = 0
+
+    def denied(_a):
+        nonlocal attempts
+        attempts += 1
+        raise ValueError("path escapes workspace")
+
+    settings, registry, policy, audit = runtime_factory(max_retries=3)
+    registry.register(definition(handler=denied))
+
+    result = TaskController(settings, registry, policy, audit).run(plan_for())
+
+    assert result.state is TaskState.FAILED
+    assert attempts == 1
+
+
+def test_validation_errors_never_echo_secret_values_into_audit(runtime_factory) -> None:
+    settings, registry, policy, audit = runtime_factory()
+    registry.register(definition())
+    plan = TaskPlan(
+        goal="g",
+        summary="s",
+        steps=[
+            ToolCall(
+                name="test.echo",
+                arguments={"message": "ok", "password": "hunter2-VALUE"},
+                expected_outcome="o",
+            )
+        ],
+    )
+    TaskController(settings, registry, policy, audit).run(plan)
+    assert "hunter2-VALUE" not in audit.path.read_text(encoding="utf-8")

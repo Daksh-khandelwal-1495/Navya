@@ -27,25 +27,57 @@ Voice, continuous streaming video, visual overlays, arbitrary application covera
 
 ## Quick start
 
-See `docs/IMPLEMENTATION_PLAN.md` and `docs/CODEX_START_PROMPT.md`.
-
-Create a virtual environment and install dependencies:
-
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -e ".[dev]"
+playwright install chromium   # only needed for browser.read_page
 pytest
+ruff check .
+mypy src
 ```
 
-Run:
+Everything starts in **dry-run mode**: read-only tools run, anything that writes or controls the desktop is skipped.
+
+## Commands
 
 ```powershell
-python -m navya
+navya status                       # mode, data dir, registered tools
+navya tools                        # tools with risk levels
+navya plan "List the files in my Navya workspace"
+navya run  "List the files in my Navya workspace"            # dry-run
+navya run  "Create a file named notes.txt with this text: hi" --live
+navya run  "Open https://docs.python.org/3/ and read its title"
+navya call system.time
+navya call workspace.read_text_file --args '{"relative_path": "notes.txt"}'
+navya log -n 10                    # audit events
+navya history                      # task metadata (30-day retention by default)
 ```
 
-The initial app should start in **dry-run mode**. Do not enable real computer actions until the safety checks and tests pass.
+`--live` requires typing `LIVE`, and every consequential action still asks for a separate one-time approval bound to the exact tool and arguments. Screenshots are deleted after the task unless `--keep-screenshots` is given.
+
+## Planners
+
+| `--planner` | What it is |
+|---|---|
+| `rules` (default) | Deterministic phrase rules for the MVP scenarios; no model needed. |
+| `mock` | Echo-only planner used in tests. |
+| `ollama` | Local Ollama endpoint (loopback only). Set `NAVYA_OLLAMA_MODEL` (and optionally `NAVYA_OLLAMA_URL`). |
+| `cloud` | Opt-in. Set `NAVYA_CLOUD_ENABLED=1`, `NAVYA_CLOUD_MODEL`, `NAVYA_CLOUD_API_KEY`. Sends only your task text and the tool list; shows a notice. |
+
+Model output must be strict JSON naming registered tools only. It cannot add tools, change risk levels or bypass policy.
+
+## Tools
+
+`system.time`, `workspace.list_files|read_text_file|create_text_file` (a single workspace folder, `.txt`/`.md` only, no overwrite or delete), `screen.capture`, `screen.foreground_window`, `browser.read_page` (read-only, URL must appear in your request), `desktop.open_app|inspect_window|click|type_text` (allowlisted apps: Notepad, Calculator; live mode and approval required; refuses elevated sessions, credential fields and unexpected foreground windows), `policy.blocked_action` (refusals).
+
+## Known limitations
+
+- Voice and a graphical UI are out of MVP scope (later phases).
+- Desktop control uses UI Automation control names only; no coordinate clicks or OCR.
+- The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
+- The Ollama and cloud adapters are tested against fake transports; try them against a real model before relying on them.
 
 ## Documentation
 

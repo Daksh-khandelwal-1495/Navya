@@ -190,8 +190,18 @@ class TaskController:
                         message="Tool arguments are invalid.",
                     )
                 )
+                safe = "; ".join(
+                    f"{'.'.join(str(part) for part in err['loc'])}: {err['type']}"
+                    for err in exc.errors()
+                )
                 self._audit(
-                    plan, call.name, call.arguments, definition.risk, "rejected", "failed", str(exc)
+                    plan,
+                    call.name,
+                    call.arguments,
+                    definition.risk,
+                    "rejected",
+                    "failed",
+                    f"Invalid arguments ({safe})",
                 )
                 machine.transition(TaskState.FAILED)
                 return finish("Tool arguments are invalid.")
@@ -341,6 +351,15 @@ class TaskController:
                 future.cancel()
                 outcome = "timeout"
                 failure = f"Tool timed out after {timeout:g} seconds."
+            except ValueError as exc:
+                # Access-policy and validation denials are deterministic: never retried.
+                self._audit(
+                    plan, definition.name, raw_arguments, definition.risk, "allowed", "failed",
+                    f"Tool failed: {exc}",
+                )
+                return ToolResult(
+                    tool_name=definition.name, success=False, message=f"Tool failed: {exc}"
+                )
             except Exception as exc:  # noqa: BLE001 - normalize handler failures at the boundary.
                 outcome = "failed"
                 failure = f"Tool failed: {exc}"

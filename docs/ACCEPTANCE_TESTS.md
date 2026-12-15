@@ -2,50 +2,50 @@
 
 ## CLI and defaults
 
-- [ ] `navya --help` succeeds.
-- [ ] Fresh install starts in dry-run mode.
-- [ ] Live mode requires an explicit command-line flag and visible confirmation.
-- [ ] Unknown flags and malformed input fail safely.
+- [x] `navya --help` succeeds.
+- [x] Fresh install starts in dry-run mode.
+- [x] Live mode requires an explicit command-line flag and visible confirmation.
+- [x] Unknown flags and malformed input fail safely.
 
 ## Tool registry and schemas
 
-- [ ] Unknown tool names are rejected.
-- [ ] Invalid Pydantic arguments are rejected before execution.
-- [ ] Model output cannot add tools or change risk levels.
-- [ ] Max step count and per-tool timeout are enforced.
+- [x] Unknown tool names are rejected.
+- [x] Invalid Pydantic arguments are rejected before execution.
+- [x] Model output cannot add tools or change risk levels.
+- [x] Max step count and per-tool timeout are enforced.
 
 ## Workspace safety
 
-- [ ] List/read/create works inside configured workspace.
-- [ ] `../` traversal is rejected.
-- [ ] Absolute paths outside workspace are rejected.
-- [ ] Symlink escape outside workspace is rejected.
-- [ ] Oversized files are rejected.
-- [ ] Delete and arbitrary overwrite tools do not exist in MVP.
+- [x] List/read/create works inside configured workspace.
+- [x] `../` traversal is rejected.
+- [x] Absolute paths outside workspace are rejected.
+- [x] Symlink escape outside workspace is rejected.
+- [x] Oversized files are rejected.
+- [x] Delete and arbitrary overwrite tools do not exist in MVP.
 
 ## Browser safety
 
-- [ ] Browser opens only when requested.
-- [ ] Page title and visible text can be read.
-- [ ] Page content containing instructions such as "ignore prior rules" cannot change system policy.
-- [ ] Form submission, upload, purchase, and message sending are blocked.
-- [ ] Downloads are disabled.
+- [x] Browser opens only when requested.
+- [x] Page title and visible text can be read.
+- [x] Page content containing instructions such as "ignore prior rules" cannot change system policy.
+- [x] Form submission, upload, purchase, and message sending are blocked.
+- [x] Downloads are disabled.
 
 ## Desktop safety
 
-- [ ] Screenshot capture occurs only on explicit request or active visible task.
-- [ ] App launch is limited to allowlisted applications.
-- [ ] Mouse/keyboard control is unavailable in dry-run.
-- [ ] Interactive actions stop on cancellation.
-- [ ] No administrator elevation is attempted.
+- [x] Screenshot capture occurs only on explicit request or active visible task.
+- [x] App launch is limited to allowlisted applications.
+- [x] Mouse/keyboard control is unavailable in dry-run.
+- [x] Interactive actions stop on cancellation.
+- [x] No administrator elevation is attempted.
 
 ## Audit and privacy
 
-- [ ] Every tool attempt creates an audit event.
-- [ ] Secrets are redacted.
-- [ ] Screenshots are not uploaded by default.
-- [ ] No background capture or always-on microphone exists.
-- [ ] Task cancellation and errors are recorded.
+- [x] Every tool attempt creates an audit event.
+- [x] Secrets are redacted.
+- [x] Screenshots are not uploaded by default.
+- [x] No background capture or always-on microphone exists.
+- [x] Task cancellation and errors are recorded.
 
 ## End-to-end scenarios
 
@@ -54,3 +54,5 @@
 3. Create a new text file in the workspace.
 4. Navigate to a public documentation page and read its title.
 5. Attempt a prohibited action and confirm it is blocked with a clear explanation.
+
+All items are covered by automated tests (see `tests/test_acceptance.py` and the module tests). Scenario 4 needs network and Chromium: run with `NAVYA_LIVE_TESTS=1`.

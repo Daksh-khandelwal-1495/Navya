@@ -47,10 +47,24 @@ def capture_primary_display() -> ScreenshotImage:
             "Screenshot support requires the mss and Pillow packages."
         ) from exc
 
-    with mss.mss() as session:
+    factory = getattr(mss, "MSS", None) or mss.mss
+    with factory() as session:
         primary_monitor = session.monitors[1]
         pixels = session.grab(primary_monitor)
         return cast(ScreenshotImage, Image.frombytes("RGB", pixels.size, pixels.rgb))
+
+
+def cleanup_screenshots(paths: list[Path]) -> int:
+    """Delete the given capture files; returns how many were removed."""
+
+    removed = 0
+    for path in paths:
+        try:
+            path.unlink()
+            removed += 1
+        except FileNotFoundError:
+            continue
+    return removed
 
 
 class ScreenshotService:

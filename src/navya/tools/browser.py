@@ -127,6 +127,10 @@ class BrowserService:
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise BrowserAccessError("Only HTTP or HTTPS URLs may be inspected.")
+        if parsed.username or parsed.password or "@" in parsed.netloc:
+            raise BrowserAccessError("URLs with embedded credentials are not allowed.")
+        if not parsed.hostname or any(ch.isspace() for ch in url):
+            raise BrowserAccessError("Malformed URL; a valid HTTP or HTTPS host is required.")
 
 
 def register_browser_tool(registry: ToolRegistry, service: BrowserService) -> None:
@@ -144,5 +148,6 @@ def register_browser_tool(registry: ToolRegistry, service: BrowserService) -> No
             risk=RiskLevel.READ_ONLY,
             handler=read_page,
             timeout_seconds=60.0,
+            goal_bound_fields=("url",),
         )
     )

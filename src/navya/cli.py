@@ -20,8 +20,13 @@ from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.tools.browser import BrowserService, register_browser_tool
-from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
+from navya.tools.screenshot import (
+    ScreenshotService,
+    cleanup_screenshots,
+    register_screenshot_tool,
+)
 from navya.tools.system import register_system_tools
+from navya.tools.window import register_window_tool
 from navya.tools.workspace import WorkspaceService, register_workspace_tools
 
 app = typer.Typer(
@@ -59,6 +64,7 @@ def build_controller(
         )
     )
     register_system_tools(registry)
+    register_window_tool(registry)
     assert settings.workspace_root is not None
     register_workspace_tools(registry, WorkspaceService(settings.workspace_root))
     register_screenshot_tool(registry, ScreenshotService(settings.data_dir / "screenshots"))
@@ -101,11 +107,25 @@ def cli_approver(request: ApprovalRequest) -> bool:
     return typer.confirm("Approve this single action?", default=False)
 
 
-def _execute(plan: TaskPlan, live: bool, heading: str) -> None:
+KEEP_OPTION = typer.Option(
+    "--keep-screenshots", help="Keep screenshots captured during this task."
+)
+
+
+def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = False) -> None:
     if live:
         confirm_live()
     controller = build_controller(live=live, approver=cli_approver if live else None)
+    shots_dir = controller.settings.data_dir / "screenshots"
+    before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
     result: TaskResult = controller.run(plan)
+    created = sorted((set(shots_dir.glob("*.png")) if shots_dir.exists() else set()) - before)
+    if created and not keep_screenshots:
+        removed = cleanup_screenshots(created)
+        console.print(
+            f"Screenshots deleted after task: {removed} (use --keep-screenshots to keep).",
+            markup=False,
+        )
     console.print(f"{heading}: {mode_banner(live)}", markup=False)
     console.print_json(result.model_dump_json(indent=2))
     if result.state.value != "completed":
@@ -150,10 +170,11 @@ def plan(goal: Annotated[str, typer.Argument(help="The task to plan.")]) -> None
 def run(
     goal: Annotated[str, typer.Argument(help="The task to run.")],
     live: Annotated[bool, LIVE_OPTION] = False,
+    keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
 ) -> None:
     """Plan a goal and run it (dry-run unless --live)."""
 
-    _execute(MockPlanner().plan(goal), live, "Navya run")
+    _execute(MockPlanner().plan(goal), live, "Navya run", keep_screenshots)
 
 
 @app.command()
@@ -161,6 +182,7 @@ def call(
     tool: Annotated[str, typer.Argument(help="Registered tool name.")],
     args: Annotated[str, typer.Option("--args", help="Tool arguments as a JSON object.")] = "{}",
     live: Annotated[bool, LIVE_OPTION] = False,
+    keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
 ) -> None:
     """Run a single registered tool through the full policy pipeline."""
 
@@ -171,11 +193,11 @@ def call(
     if not isinstance(parsed, dict):
         raise typer.BadParameter("--args must be a JSON object.")
     task_plan = TaskPlan(
-        goal=f"call {tool}"[:2000],
+        goal=f"call {tool} {args}"[:2000],
         summary="Direct single-tool call.",
         steps=[ToolCall(name=tool, arguments=parsed, expected_outcome="Tool returns a result.")],
     )
-    _execute(task_plan, live, "Navya call")
+    _execute(task_plan, live, "Navya call", keep_screenshots)
 
 
 @app.command()

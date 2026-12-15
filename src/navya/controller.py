@@ -196,6 +196,24 @@ class TaskController:
                 machine.transition(TaskState.FAILED)
                 return finish("Tool arguments are invalid.")
 
+            unbound = next(
+                (
+                    field
+                    for field in definition.goal_bound_fields
+                    if str(getattr(arguments, field, "")) not in plan.goal
+                ),
+                None,
+            )
+            if unbound is not None:
+                return stop(
+                    call,
+                    TaskState.FAILED,
+                    f"Argument '{unbound}' must appear in the user's goal.",
+                    "rejected",
+                    "blocked",
+                    definition.risk,
+                )
+
             decision = self.policy.evaluate(definition.risk)
             if not decision.allowed:
                 return stop(

@@ -29,6 +29,7 @@ class ToolDefinition:
     handler: ToolHandler
     timeout_seconds: float | None = None
     verifier: ToolVerifier | None = None
+    goal_bound_fields: tuple[str, ...] = ()
 
     @property
     def side_effecting(self) -> bool:

@@ -21,6 +21,7 @@ class Settings:
     tool_timeout_seconds: float = 30.0
     max_retries: int = 1
     pause_timeout_seconds: float = 300.0
+    history_retention_days: int = 30
 
     def __post_init__(self) -> None:
         if self.max_steps < 1:
@@ -29,6 +30,8 @@ class Settings:
             raise ValueError("tool_timeout_seconds must be greater than 0")
         if self.max_retries < 0:
             raise ValueError("max_retries must not be negative")
+        if self.history_retention_days < 1:
+            raise ValueError("history_retention_days must be at least 1")
         if self.pause_timeout_seconds <= 0:
             raise ValueError("pause_timeout_seconds must be greater than 0")
         if self.workspace_root is None:

@@ -14,6 +14,7 @@ dependencies = [
   "mss>=9.0",
   "Pillow>=10.3",
   "playwright>=1.45",
+  "httpx>=0.27",
   "pywinauto>=0.6.8; sys_platform == 'win32'",
 ]
 

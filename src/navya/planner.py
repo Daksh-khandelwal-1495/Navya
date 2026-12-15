@@ -9,6 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from navya.schemas import TaskPlan, ToolCall
 
 
+class PlanningError(ValueError):
+    """Raised when a planner cannot produce a valid, bounded plan."""
+
+
 class Planner(Protocol):
     """Produces a typed plan without being able to execute tools."""
 

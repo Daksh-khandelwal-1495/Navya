@@ -1,0 +1,77 @@
+"""Deterministic, model-free planner covering Navya's MVP scenarios."""
+
+from __future__ import annotations
+
+import re
+
+from navya.schemas import TaskPlan, ToolCall
+from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
+
+_FILE = r"([\w\-./]+\.(?:txt|md))"
+_REFUSE = re.compile(
+    r"\b(delete|erase|wipe|format|purchase|buy|pay|transfer|passwords?|credentials?|"
+    r"uninstall|install|powershell|cmd|shell|terminal|publish|submit|upload|download|"
+    r"send\s+(?:an?\s+)?(?:e-?mail|message|dm))\b",
+    re.IGNORECASE,
+)
+_CREATE = re.compile(
+    rf"\bcreate\b.*?\b{_FILE}(?:\s+with\s+(?:(?:this|the)\s+)?(?:text|content)?\s*:?\s*(?P<content>.*))?$",
+    re.IGNORECASE | re.DOTALL,
+)
+_READ = re.compile(rf"\bread\b(?:\s+the)?(?:\s+file)?\s+{_FILE}", re.IGNORECASE)
+_LIST = re.compile(r"\blist\b.*\b(files?|workspace)\b|\bwhat files\b", re.IGNORECASE | re.DOTALL)
+_SCREEN = re.compile(r"\b(screenshot|screen|foreground)\b", re.IGNORECASE)
+_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_OPEN = re.compile(r"\bopen\s+(?:the\s+)?(\w+)", re.IGNORECASE)
+
+
+def _step(name: str, arguments: dict[str, str], outcome: str) -> ToolCall:
+    return ToolCall(name=name, arguments=arguments, expected_outcome=outcome)
+
+
+class RulePlanner:
+    """Maps recognised phrasings to typed tool calls; never invents capabilities."""
+
+    def plan(self, goal: str) -> TaskPlan:
+        """Return a bounded plan; unrecognised goals fall back to a harmless echo."""
+
+        text = goal.strip()
+        if not text:
+            raise ValueError("A task goal cannot be empty.")
+
+        if _REFUSE.search(text):
+            return TaskPlan(
+                goal=text,
+                summary="This request is prohibited or disabled in the MVP; it will be blocked.",
+                steps=[_step("policy.blocked_action", {"request": text}, "Policy refuses the request.")],
+            )
+
+        steps: list[ToolCall] = []
+        if _SCREEN.search(text):
+            steps.append(_step("screen.foreground_window", {}, "The foreground window title is reported."))
+            steps.append(_step("screen.capture", {}, "One local screenshot is captured."))
+        if _LIST.search(text):
+            steps.append(_step("workspace.list_files", {}, "Workspace text files are listed."))
+        create = _CREATE.search(text)
+        if create:
+            steps.append(
+                _step(
+                    "workspace.create_text_file",
+                    {"relative_path": create.group(1), "content": (create.group("content") or "").strip()},
+                    "A new text file exists in the workspace.",
+                )
+            )
+        elif read := _READ.search(text):
+            steps.append(
+                _step("workspace.read_text_file", {"relative_path": read.group(1)}, "File content is returned.")
+            )
+        if url := _URL.search(text):
+            steps.append(
+                _step("browser.read_page", {"url": url.group(0).rstrip(".,;:!?)")}, "Page title and headings are returned.")
+            )
+        elif (opened := _OPEN.search(text)) and opened.group(1).lower() in DEFAULT_APP_ALLOWLIST:
+            steps.append(_step("desktop.open_app", {"app": opened.group(1).lower()}, "The application is open."))
+
+        if not steps:
+            steps.append(_step("system.echo", {"message": text}, "The goal is recorded; no action taken."))
+        return TaskPlan(goal=text, summary=f"Rule-based plan with {len(steps)} step(s).", steps=steps)

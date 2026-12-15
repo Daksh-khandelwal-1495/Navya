@@ -15,7 +15,10 @@ from navya.approvals import ApprovalRequest
 from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.controller import Approver, TaskController
-from navya.planner import EchoArguments, MockPlanner
+from navya.history import TaskHistory
+from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
+from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
+from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
@@ -26,7 +29,7 @@ from navya.tools.screenshot import (
     cleanup_screenshots,
     register_screenshot_tool,
 )
-from navya.tools.system import register_system_tools
+from navya.tools.system import register_policy_tools, register_system_tools
 from navya.tools.window import register_window_tool
 from navya.tools.workspace import WorkspaceService, register_workspace_tools
 
@@ -65,6 +68,7 @@ def build_controller(
         )
     )
     register_system_tools(registry)
+    register_policy_tools(registry)
     register_window_tool(registry)
     register_desktop_tools(registry, DesktopService(PywinautoBackend()))
     assert settings.workspace_root is not None
@@ -109,6 +113,57 @@ def cli_approver(request: ApprovalRequest) -> bool:
     return typer.confirm("Approve this single action?", default=False)
 
 
+PLANNER_OPTION = typer.Option(
+    "--planner", help="Planner: rules (default), mock, ollama, or cloud (opt-in)."
+)
+
+
+def tool_infos(registry: ToolRegistry) -> list[ToolInfo]:
+    """Describe registered tools to a model planner (without risk levels)."""
+
+    infos: list[ToolInfo] = []
+    for name in registry.names():
+        tool = registry.get(name)
+        if name == "policy.blocked_action":
+            continue
+        props = tool.input_model.model_json_schema().get("properties", {})
+        infos.append(
+            ToolInfo(name, tool.description, {k: str(v.get("type", "any")) for k, v in props.items()})
+        )
+    return infos
+
+
+def make_planner(kind: str) -> Planner:
+    """Build a planner by name; model planners only propose, policy still gates."""
+
+    controller = build_controller()
+    max_steps = controller.settings.max_steps
+    infos = tool_infos(controller.registry)
+    if kind == "rules":
+        return RulePlanner()
+    if kind == "mock":
+        return MockPlanner()
+    if kind == "ollama":
+        return OllamaPlanner.from_env(infos, max_steps=max_steps)
+    if kind == "cloud":
+        planner = CloudPlanner.from_env(infos, max_steps=max_steps)
+        console.print(CloudPlanner.notice, markup=False, style="bold yellow")
+        return planner
+    raise typer.BadParameter("Planner must be one of: rules, mock, ollama, cloud.")
+
+
+def plan_goal(goal: str, planner_name: str) -> TaskPlan:
+    """Plan a goal, turning planner failures into a clean CLI exit."""
+
+    try:
+        return make_planner(planner_name).plan(goal)
+    except PlanningError as exc:
+        console.print(f"Planning failed: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 KEEP_OPTION = typer.Option(
     "--keep-screenshots", help="Keep screenshots captured during this task."
 )
@@ -128,6 +183,10 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
             f"Screenshots deleted after task: {removed} (use --keep-screenshots to keep).",
             markup=False,
         )
+    settings = controller.settings
+    TaskHistory(
+        settings.data_dir / "history.db", settings.history_retention_days
+    ).record(plan, result)
     console.print(f"{heading}: {mode_banner(live)}", markup=False)
     console.print_json(result.model_dump_json(indent=2))
     if result.state.value != "completed":
@@ -161,10 +220,13 @@ def tools() -> None:
 
 
 @app.command()
-def plan(goal: Annotated[str, typer.Argument(help="The task to plan.")]) -> None:
-    """Print a deterministic structured plan without executing it."""
+def plan(
+    goal: Annotated[str, typer.Argument(help="The task to plan.")],
+    planner: Annotated[str, PLANNER_OPTION] = "rules",
+) -> None:
+    """Print a structured plan without executing it."""
 
-    task_plan = MockPlanner().plan(goal)
+    task_plan = plan_goal(goal, planner)
     console.print_json(task_plan.model_dump_json(indent=2))
 
 
@@ -173,10 +235,11 @@ def run(
     goal: Annotated[str, typer.Argument(help="The task to run.")],
     live: Annotated[bool, LIVE_OPTION] = False,
     keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
+    planner: Annotated[str, PLANNER_OPTION] = "rules",
 ) -> None:
     """Plan a goal and run it (dry-run unless --live)."""
 
-    _execute(MockPlanner().plan(goal), live, "Navya run", keep_screenshots)
+    _execute(plan_goal(goal, planner), live, "Navya run", keep_screenshots)
 
 
 @app.command()
@@ -217,5 +280,24 @@ def log(
         console.print(
             f"{event['timestamp']} {event['tool_name']} {event['decision']}/{event['outcome']}"
             f" - {event['message']}",
+            markup=False,
+        )
+
+
+@app.command()
+def history(
+    count: Annotated[int, typer.Option("-n", help="Number of recent tasks.")] = 20,
+    prune: Annotated[bool, typer.Option("--prune", help="Delete tasks past retention.")] = False,
+) -> None:
+    """Show recent task history (metadata only) or prune expired entries."""
+
+    settings = Settings.default()
+    store = TaskHistory(settings.data_dir / "history.db", settings.history_retention_days)
+    if prune:
+        console.print(f"Pruned {store.prune()} task(s).", markup=False)
+        return
+    for row in store.recent(count):
+        console.print(
+            f"{row.created_at} {row.state} {', '.join(row.tools) or '-'} - {row.goal}",
             markup=False,
         )

@@ -1,13 +1,15 @@
-"""Bounded task execution with policy gates and auditable outcomes."""
+"""Bounded task execution with policy gates, approvals and auditable outcomes."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from threading import Event
 from typing import Any, ClassVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
+from navya.approvals import ApprovalManager, ApprovalRequest
 from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.policy import PolicyEngine
@@ -18,26 +20,53 @@ from navya.schemas import (
     TaskPlan,
     TaskResult,
     TaskState,
+    ToolCall,
     ToolResult,
 )
 
+Approver = Callable[[ApprovalRequest], bool]
+
 
 class CancellationToken:
-    """Cooperative cancellation signal checked at every action boundary."""
+    """Cooperative cancel/pause signal checked at every action boundary."""
 
     def __init__(self) -> None:
-        self._event = Event()
+        self._cancel = Event()
+        self._running = Event()
+        self._running.set()
 
     def cancel(self) -> None:
-        """Request cancellation of the active task."""
+        """Request cancellation of the active task (also wakes a paused task)."""
 
-        self._event.set()
+        self._cancel.set()
+        self._running.set()
+
+    def pause(self) -> None:
+        """Ask the task to hold before its next action."""
+
+        self._running.clear()
+
+    def resume(self) -> None:
+        """Release a paused task."""
+
+        self._running.set()
 
     @property
     def cancelled(self) -> bool:
         """Whether cancellation has been requested."""
 
-        return self._event.is_set()
+        return self._cancel.is_set()
+
+    @property
+    def paused(self) -> bool:
+        """Whether the task is currently asked to hold."""
+
+        return not self._running.is_set()
+
+    def wait_while_paused(self, timeout: float) -> bool:
+        """Block until resumed or cancelled; False if the timeout elapsed."""
+
+        return self._running.wait(timeout)
 
 
 class TaskStateMachine:
@@ -50,6 +79,7 @@ class TaskStateMachine:
             TaskState.AWAITING_APPROVAL,
             TaskState.VERIFYING,
             TaskState.COMPLETED,
+            TaskState.PAUSED,
             TaskState.CANCELLED,
             TaskState.FAILED,
             TaskState.NEEDS_USER_INPUT,
@@ -92,11 +122,15 @@ class TaskController:
         registry: ToolRegistry,
         policy: PolicyEngine,
         audit: AuditLogger,
+        approver: Approver | None = None,
+        approvals: ApprovalManager | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry
         self.policy = policy
         self.audit = audit
+        self.approver = approver
+        self.approvals = approvals or ApprovalManager()
 
     def run(
         self, plan: TaskPlan, cancellation: CancellationToken | None = None
@@ -116,227 +150,221 @@ class TaskController:
         machine.transition(TaskState.PLANNED)
         machine.transition(TaskState.RUNNING)
         results: list[ToolResult] = []
+
+        def finish(error: str | None = None) -> TaskResult:
+            return TaskResult(
+                task_id=plan.task_id, state=machine.state, results=results, error=error
+            )
+
+        def stop(
+            call: ToolCall,
+            state: TaskState,
+            message: str,
+            decision: str,
+            outcome: str,
+            risk: RiskLevel | None = None,
+            error: bool = True,
+        ) -> TaskResult:
+            results.append(ToolResult(tool_name=call.name, success=False, message=message))
+            self._audit(plan, call.name, call.arguments, risk, decision, outcome, message)
+            machine.transition(state)
+            return finish(message if error else None)
+
         for call in plan.steps:
-            if token.cancelled:
-                result = ToolResult(
-                    tool_name=call.name,
-                    success=False,
-                    message="Task cancelled before action execution.",
-                )
-                self._audit(
-                    plan,
-                    call.name,
-                    call.arguments,
-                    None,
-                    "cancelled",
-                    "cancelled",
-                    result.message,
-                )
-                results.append(result)
-                machine.transition(TaskState.CANCELLED)
-                return TaskResult(
-                    task_id=plan.task_id, state=machine.state, results=results
-                )
+            halt = self._check_control(token, machine)
+            if halt is not None:
+                return stop(call, TaskState.CANCELLED, halt, "cancelled", "cancelled", error=False)
 
             try:
                 definition = self.registry.get(call.name)
             except UnknownToolError as exc:
-                result = ToolResult(
-                    tool_name=call.name, success=False, message=str(exc)
-                )
-                self._audit(
-                    plan,
-                    call.name,
-                    call.arguments,
-                    None,
-                    "rejected",
-                    "failed",
-                    result.message,
-                )
-                results.append(result)
-                machine.transition(TaskState.FAILED)
-                return TaskResult(
-                    task_id=plan.task_id,
-                    state=machine.state,
-                    results=results,
-                    error=result.message,
-                )
+                return stop(call, TaskState.FAILED, str(exc), "rejected", "failed")
 
             try:
                 arguments = self.registry.validate_arguments(call.name, call.arguments)
             except ValidationError as exc:
-                result = ToolResult(
-                    tool_name=call.name,
-                    success=False,
-                    message="Tool arguments are invalid.",
+                results.append(
+                    ToolResult(
+                        tool_name=call.name,
+                        success=False,
+                        message="Tool arguments are invalid.",
+                    )
                 )
                 self._audit(
-                    plan,
-                    call.name,
-                    call.arguments,
-                    definition.risk,
-                    "rejected",
-                    "failed",
-                    str(exc),
+                    plan, call.name, call.arguments, definition.risk, "rejected", "failed", str(exc)
                 )
-                results.append(result)
                 machine.transition(TaskState.FAILED)
-                return TaskResult(
-                    task_id=plan.task_id,
-                    state=machine.state,
-                    results=results,
-                    error=result.message,
-                )
+                return finish("Tool arguments are invalid.")
 
             decision = self.policy.evaluate(definition.risk)
             if not decision.allowed:
-                result = ToolResult(
-                    tool_name=call.name, success=False, message=decision.reason
-                )
-                self._audit(
-                    plan,
-                    call.name,
-                    call.arguments,
-                    decision.risk,
-                    "rejected",
-                    "blocked",
-                    result.message,
-                )
-                results.append(result)
-                machine.transition(TaskState.FAILED)
-                return TaskResult(
-                    task_id=plan.task_id,
-                    state=machine.state,
-                    results=results,
-                    error=result.message,
+                return stop(
+                    call, TaskState.FAILED, decision.reason, "rejected", "blocked", decision.risk
                 )
 
             if self.settings.dry_run and definition.side_effecting:
-                result = ToolResult(
-                    tool_name=call.name,
-                    success=True,
-                    skipped=True,
-                    message="Dry-run: side-effecting implementation was not invoked.",
+                message = "Dry-run: side-effecting implementation was not invoked."
+                results.append(
+                    ToolResult(tool_name=call.name, success=True, skipped=True, message=message)
                 )
                 self._audit(
-                    plan,
-                    call.name,
-                    call.arguments,
-                    decision.risk,
-                    "dry_run",
-                    "skipped",
-                    result.message,
+                    plan, call.name, call.arguments, decision.risk, "dry_run", "skipped", message
                 )
-                results.append(result)
                 continue
 
             if decision.requires_approval:
-                result = ToolResult(
-                    tool_name=call.name, success=False, message=decision.reason
+                if self.approver is None:
+                    results.append(
+                        ToolResult(tool_name=call.name, success=False, message=decision.reason)
+                    )
+                    self._audit(
+                        plan,
+                        call.name,
+                        call.arguments,
+                        decision.risk,
+                        "approval_required",
+                        "not_run",
+                        decision.reason,
+                    )
+                    machine.transition(TaskState.AWAITING_APPROVAL)
+                    machine.transition(TaskState.NEEDS_USER_INPUT)
+                    return finish()
+                machine.transition(TaskState.AWAITING_APPROVAL)
+                request = self.approvals.request(
+                    plan.task_id,
+                    call.name,
+                    call.arguments,
+                    f"{definition.description} (risk: {decision.risk.value})",
                 )
+                approved = (
+                    self.approver(request)
+                    and self.approvals.grant(request.nonce)
+                    and self.approvals.consume(plan.task_id, call.name, call.arguments)
+                )
+                if not approved:
+                    return stop(
+                        call,
+                        TaskState.NEEDS_USER_INPUT,
+                        "Approval was denied or expired; the action was not run.",
+                        "denied",
+                        "not_run",
+                        decision.risk,
+                        error=False,
+                    )
                 self._audit(
                     plan,
                     call.name,
                     call.arguments,
                     decision.risk,
-                    "approval_required",
-                    "not_run",
-                    result.message,
+                    "approved",
+                    "approved",
+                    "User approved this exact action.",
                 )
-                results.append(result)
-                machine.transition(TaskState.AWAITING_APPROVAL)
-                machine.transition(TaskState.NEEDS_USER_INPUT)
-                return TaskResult(
-                    task_id=plan.task_id, state=machine.state, results=results
-                )
+                machine.transition(TaskState.RUNNING)
+                if token.cancelled:
+                    return stop(
+                        call,
+                        TaskState.CANCELLED,
+                        "Task cancelled before action execution.",
+                        "cancelled",
+                        "cancelled",
+                        error=False,
+                    )
 
             machine.transition(TaskState.VERIFYING)
             result = self._execute(plan, definition, arguments, call.arguments)
             results.append(result)
             if not result.success:
                 machine.transition(TaskState.FAILED)
-                return TaskResult(
-                    task_id=plan.task_id,
-                    state=machine.state,
-                    results=results,
-                    error=result.message,
-                )
+                return finish(result.message)
             machine.transition(TaskState.RUNNING)
 
         machine.transition(TaskState.COMPLETED)
-        return TaskResult(task_id=plan.task_id, state=machine.state, results=results)
+        return finish()
+
+    def _check_control(
+        self, token: CancellationToken, machine: TaskStateMachine
+    ) -> str | None:
+        """Honour cancel/pause at an action boundary; a string means stop with it."""
+
+        if token.cancelled:
+            return "Task cancelled before action execution."
+        if token.paused:
+            machine.transition(TaskState.PAUSED)
+            resumed = token.wait_while_paused(self.settings.pause_timeout_seconds)
+            if token.cancelled:
+                return "Task cancelled while paused."
+            if not resumed:
+                return "Task cancelled: pause timed out."
+            machine.transition(TaskState.RUNNING)
+        return None
 
     def _execute(
         self,
         plan: TaskPlan,
         definition: ToolDefinition,
-        arguments: Any,
+        arguments: BaseModel,
         raw_arguments: dict[str, Any],
     ) -> ToolResult:
         timeout = definition.timeout_seconds or self.settings.tool_timeout_seconds
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="navya-tool")
-        future = executor.submit(definition.handler, arguments)
-        try:
-            data = future.result(timeout=timeout)
-        except TimeoutError:
-            future.cancel()
-            message = f"Tool timed out after {timeout:g} seconds."
+        retries = 0 if definition.side_effecting else self.settings.max_retries
+        failure = "Tool failed."
+        for attempt in range(retries + 1):
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="navya-tool")
+            future = executor.submit(definition.handler, arguments)
+            try:
+                data = future.result(timeout=timeout)
+                outcome = "failed"
+                if not isinstance(data, dict):
+                    failure = "Tool returned an invalid result payload."
+                else:
+                    return self._finalize(plan, definition, arguments, raw_arguments, data)
+            except TimeoutError:
+                future.cancel()
+                outcome = "timeout"
+                failure = f"Tool timed out after {timeout:g} seconds."
+            except Exception as exc:  # noqa: BLE001 - normalize handler failures at the boundary.
+                outcome = "failed"
+                failure = f"Tool failed: {exc}"
+            finally:
+                # A later adapter must use cooperative cancellation for any live tool.
+                executor.shutdown(wait=False, cancel_futures=True)
+            suffix = f" (attempt {attempt + 1} of {retries + 1})" if retries else ""
             self._audit(
-                plan,
-                definition.name,
-                raw_arguments,
-                definition.risk,
-                "allowed",
-                "timeout",
-                message,
+                plan, definition.name, raw_arguments, definition.risk, "allowed", outcome,
+                failure + suffix,
             )
-            return ToolResult(tool_name=definition.name, success=False, message=message)
-        except Exception as exc:  # noqa: BLE001 - tool boundaries must normalize handler failures.
-            message = f"Tool failed: {exc}"
-            self._audit(
-                plan,
-                definition.name,
-                raw_arguments,
-                definition.risk,
-                "allowed",
-                "failed",
-                message,
-            )
-            return ToolResult(tool_name=definition.name, success=False, message=message)
-        finally:
-            # A later adapter must use cooperative cancellation for any live tool.
-            executor.shutdown(wait=False, cancel_futures=True)
+        return ToolResult(tool_name=definition.name, success=False, message=failure)
 
-        if not isinstance(data, dict):
-            message = "Tool returned an invalid result payload."
+    def _finalize(
+        self,
+        plan: TaskPlan,
+        definition: ToolDefinition,
+        arguments: BaseModel,
+        raw_arguments: dict[str, Any],
+        data: dict[str, Any],
+    ) -> ToolResult:
+        verified = True
+        if definition.verifier is not None:
+            try:
+                verified = bool(definition.verifier(arguments, data))
+            except Exception:  # noqa: BLE001 - a crashing verifier means unverified.
+                verified = False
+        if not verified:
+            message = "Tool result was not verified."
             self._audit(
-                plan,
-                definition.name,
-                raw_arguments,
-                definition.risk,
-                "allowed",
-                "failed",
-                message,
+                plan, definition.name, raw_arguments, definition.risk, "allowed", "unverified", message
             )
-            return ToolResult(tool_name=definition.name, success=False, message=message)
-
-        result = ToolResult(
-            tool_name=definition.name,
-            success=True,
-            message="Tool completed and returned a direct result.",
-            data=data,
-            verified=True,
-        )
+            return ToolResult(
+                tool_name=definition.name, success=False, message=message, data=data
+            )
+        message = "Tool completed and returned a direct result."
         self._audit(
-            plan,
-            definition.name,
-            raw_arguments,
-            definition.risk,
-            "allowed",
-            "completed",
-            result.message,
+            plan, definition.name, raw_arguments, definition.risk, "allowed", "completed", message
         )
-        return result
+        return ToolResult(
+            tool_name=definition.name, success=True, message=message, data=data, verified=True
+        )
 
     def _audit(
         self,

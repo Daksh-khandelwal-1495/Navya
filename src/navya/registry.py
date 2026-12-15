@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from navya.schemas import RiskLevel
 
 ToolHandler = Callable[[BaseModel], dict[str, Any]]
+ToolVerifier = Callable[[BaseModel, dict[str, Any]], bool]
 
 
 class UnknownToolError(LookupError):
@@ -27,6 +28,7 @@ class ToolDefinition:
     risk: RiskLevel
     handler: ToolHandler
     timeout_seconds: float | None = None
+    verifier: ToolVerifier | None = None
 
     @property
     def side_effecting(self) -> bool:

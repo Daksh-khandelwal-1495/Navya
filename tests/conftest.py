@@ -19,12 +19,21 @@ class MessageArguments(BaseModel):
 
 @pytest.fixture
 def runtime_factory(tmp_path: Path):
-    def factory(*, dry_run: bool = True, max_steps: int = 8, timeout: float = 0.2):
+    def factory(
+        *,
+        dry_run: bool = True,
+        max_steps: int = 8,
+        timeout: float = 0.2,
+        max_retries: int = 0,
+        pause_timeout: float = 1.0,
+    ):
         settings = Settings(
             data_dir=tmp_path / "data",
             dry_run=dry_run,
             max_steps=max_steps,
             tool_timeout_seconds=timeout,
+            max_retries=max_retries,
+            pause_timeout_seconds=pause_timeout,
         )
         return (
             settings,
@@ -41,6 +50,7 @@ def definition(
     risk: RiskLevel = RiskLevel.READ_ONLY,
     handler: Any | None = None,
     timeout_seconds: float | None = None,
+    verifier: Any | None = None,
 ) -> ToolDefinition:
     return ToolDefinition(
         name=name,
@@ -49,4 +59,5 @@ def definition(
         risk=risk,
         handler=handler or (lambda arguments: {"message": arguments.message}),
         timeout_seconds=timeout_seconds,
+        verifier=verifier,
     )

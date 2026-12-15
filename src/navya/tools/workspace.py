@@ -163,5 +163,7 @@ def register_workspace_tools(registry: ToolRegistry, service: WorkspaceService) 
             handler=lambda arguments: service.create_text_file(
                 CreateTextFileArguments.model_validate(arguments)
             ),
+            verifier=lambda _arguments, data: (service.root / str(data["path"])).is_file()
+            and (service.root / str(data["path"])).stat().st_size == data["bytes_written"],
         )
     )

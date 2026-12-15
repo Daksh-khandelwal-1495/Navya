@@ -10,6 +10,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from navya.registry import ToolDefinition, ToolRegistry
+from navya.schemas import RiskLevel
+
 
 class BrowserAccessError(ValueError):
     """Raised when a requested browser operation is outside the MVP contract."""
@@ -124,3 +127,22 @@ class BrowserService:
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise BrowserAccessError("Only HTTP or HTTPS URLs may be inspected.")
+
+
+def register_browser_tool(registry: ToolRegistry, service: BrowserService) -> None:
+    """Register read-only page inspection; page content is flagged untrusted data."""
+
+    def read_page(arguments: BaseModel) -> dict[str, Any]:
+        data = service.inspect(BrowserReadArguments.model_validate(arguments))
+        return {**data, "untrusted_content": True}
+
+    registry.register(
+        ToolDefinition(
+            name="browser.read_page",
+            description="Open one HTTP(S) page read-only and return title, headings and visible text.",
+            input_model=BrowserReadArguments,
+            risk=RiskLevel.READ_ONLY,
+            handler=read_page,
+            timeout_seconds=60.0,
+        )
+    )

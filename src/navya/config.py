@@ -19,12 +19,18 @@ class Settings:
     dry_run: bool = True
     max_steps: int = 8
     tool_timeout_seconds: float = 30.0
+    max_retries: int = 1
+    pause_timeout_seconds: float = 300.0
 
     def __post_init__(self) -> None:
         if self.max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         if self.tool_timeout_seconds <= 0:
             raise ValueError("tool_timeout_seconds must be greater than 0")
+        if self.max_retries < 0:
+            raise ValueError("max_retries must not be negative")
+        if self.pause_timeout_seconds <= 0:
+            raise ValueError("pause_timeout_seconds must be greater than 0")
         if self.workspace_root is None:
             object.__setattr__(
                 self, "workspace_root", self.data_dir.resolve() / "workspace"

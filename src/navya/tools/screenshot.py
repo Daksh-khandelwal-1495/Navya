@@ -91,5 +91,7 @@ def register_screenshot_tool(
             input_model=CaptureScreenArguments,
             risk=RiskLevel.READ_ONLY,
             handler=capture,
+            verifier=lambda _arguments, data: Path(str(data["path"])).is_file()
+            and Path(str(data["path"])).stat().st_size > 0,
         )
     )

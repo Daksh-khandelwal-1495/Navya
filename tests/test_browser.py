@@ -116,3 +116,21 @@ def test_browser_rejects_non_http_navigation_before_launch(tmp_path: Path, url: 
         service.inspect(BrowserReadArguments(url=url))
 
     assert launched is False
+
+
+def test_browser_tool_marks_page_content_untrusted(tmp_path: Path) -> None:
+    from navya.registry import ToolRegistry
+    from navya.schemas import RiskLevel
+    from navya.tools.browser import register_browser_tool
+
+    service = BrowserService(
+        profile_dir=tmp_path / "profile",
+        playwright_factory=lambda: FakePlaywrightManager(FakePlaywright()),
+    )
+    registry = ToolRegistry()
+    register_browser_tool(registry, service)
+    tool = registry.get("browser.read_page")
+    assert tool.risk is RiskLevel.READ_ONLY
+    data = tool.handler(registry.validate_arguments("browser.read_page", {"url": "https://x.org"}))
+    assert data["untrusted_content"] is True
+    assert data["title"] == "Python Documentation"

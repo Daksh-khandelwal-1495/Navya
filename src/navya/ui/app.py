@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import queue
 import sys
+import tempfile
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
@@ -45,6 +47,56 @@ def default_ai_status() -> str:
         return "Local AI: no model chosen"
     ready = any(m == model or m.startswith(model + ":") for m in models)
     return f"Local AI: {model} {'ready' if ready else 'not downloaded'}"
+
+
+def _finish_sv_ttk(window: tk.Tk) -> None:
+    """Load the missing parts of the Sun Valley theme after an interrupted load."""
+
+    import sv_ttk
+
+    folder = sv_ttk.TCL_THEME_FILE_PATH.parent
+    style = ttk.Style(window)
+    for name in ("light", "dark"):
+        if f"sun-valley-{name}" not in style.theme_names():
+            window.tk.call("source", str(folder / "theme" / f"{name}.tcl"))
+    # The rest of sv.tcl (fonts and widget hooks) without its two source lines.
+    rest = "\n".join(
+        line for line in sv_ttk.TCL_THEME_FILE_PATH.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("source ")
+    )
+    handle, name = tempfile.mkstemp(suffix=".tcl", prefix="navya-theme-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(rest)
+        window.tk.call("source", name)
+    except tk.TclError:
+        pass  # fonts or hooks already exist from the first attempt
+    finally:
+        Path(name).unlink(missing_ok=True)
+    window._sv_ttk_loaded = True  # type: ignore[attr-defined]
+
+
+def apply_theme(root: tk.Misc) -> bool:
+    """Use the Windows 11 dark theme; never let a theme problem stop the window."""
+
+    import sv_ttk
+
+    window = cast(tk.Tk, root.nametowidget("."))  # the theme belongs to the interpreter
+    style = ttk.Style(window)
+    for attempt in range(3):
+        try:
+            if "sun-valley-dark" in style.theme_names():
+                style.theme_use("sun-valley-dark")
+            elif attempt == 0 and "sun-valley-light" not in style.theme_names():
+                sv_ttk.set_theme("dark", window)
+            else:
+                _finish_sv_ttk(window)
+                style.theme_use("sun-valley-dark")
+            return True
+        except (tk.TclError, OSError):
+            time.sleep(0.2)  # a briefly locked file usually reads on the next try
+    style.theme_use("clam")
+    return False
 
 
 def _dark_title_bar(window: tk.Misc) -> None:
@@ -101,10 +153,7 @@ class NavyaApp:
     # ----- layout -------------------------------------------------------
     def _build(self) -> None:
         root = self.root
-        import sv_ttk
-
-        # The theme belongs to the Tk interpreter, which a Toplevel shares.
-        sv_ttk.set_theme("dark", cast(tk.Tk, root.nametowidget(".")))
+        apply_theme(root)
         style = ttk.Style(root)
         style.configure("Muted.TLabel", foreground=MUTED)
         style.configure("Title.TLabel", font=(FONT, 20, "bold"))

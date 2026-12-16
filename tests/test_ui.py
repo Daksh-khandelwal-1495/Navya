@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import time
 import tkinter
 from pathlib import Path
@@ -86,6 +87,9 @@ def root(interpreter):
     yield window
     window.destroy()
     interpreter.tk.call("tk", "scaling", scaling)
+    # Tk objects must be freed on this thread; a later collection on a worker
+    # thread would call into Tcl from the wrong thread and corrupt it.
+    gc.collect()
 
 
 def pump(window, done, limit: float = 15.0) -> None:
@@ -216,10 +220,51 @@ def test_sidebar_hides_in_a_narrow_window(root, tmp_path: Path) -> None:
     ui = NavyaApp(root, base_dir=tmp_path)
     root.attributes("-alpha", 0.0)
     root.deiconify()
-    root.geometry("1100x700")
+    scale = ui._scale  # pywinauto makes the process DPI-aware, as the real app is
+    root.geometry(f"{int(1100 * scale)}x{int(700 * scale)}")
     root.update()
     assert ui.sidebar.winfo_ismapped()
-    root.geometry("720x600")
+    root.geometry(f"{int(720 * scale)}x{int(600 * scale)}")
     root.update()
     root.update()
     assert not ui.sidebar.winfo_ismapped()
+
+
+def in_fresh_process(code: str) -> str:
+    """Run Tk code the way the app runs: one interpreter in its own process."""
+
+    import subprocess
+    import sys
+    import textwrap
+
+    done = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, timeout=60, check=False
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return done.stdout.strip()
+
+
+def test_theme_recovers_from_a_half_loaded_state() -> None:
+    out = in_fresh_process("""
+        import tkinter, sv_ttk
+        from tkinter import ttk
+        from navya.ui.app import apply_theme
+        root = tkinter.Tk(); root.withdraw()
+        # What a failed read of sv.tcl leaves behind: light theme defined, dark missing.
+        root.tk.call("source", str(sv_ttk.TCL_THEME_FILE_PATH.parent / "theme" / "light.tcl"))
+        print(apply_theme(root), ttk.Style(root).theme_use())
+    """)
+    assert out == "True sun-valley-dark"
+
+
+def test_theme_falls_back_instead_of_crashing() -> None:
+    out = in_fresh_process("""
+        import pathlib, tkinter, sv_ttk
+        from tkinter import ttk
+        from navya.ui import app
+        sv_ttk.TCL_THEME_FILE_PATH = pathlib.Path("missing") / "sv.tcl"
+        app.time.sleep = lambda _s: None
+        root = tkinter.Tk(); root.withdraw()
+        print(app.apply_theme(root), ttk.Style(root).theme_use())
+    """)
+    assert out == "False clam"

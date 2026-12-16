@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from navya.audit import scrub
 from navya.schemas import TaskPlan, TaskResult
 
 
@@ -56,10 +57,10 @@ class TaskHistory:
                 (
                     str(plan.task_id),
                     stamp,
-                    plan.goal[:500],
+                    scrub(plan.goal)[:500],
                     result.state.value,
                     json.dumps([step.name for step in plan.steps]),
-                    result.error,
+                    scrub(result.error) if result.error else None,
                 ),
             )
         self.prune()

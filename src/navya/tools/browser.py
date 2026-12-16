@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -16,6 +18,12 @@ from navya.schemas import RiskLevel
 
 class BrowserAccessError(ValueError):
     """Raised when a requested browser operation is outside the MVP contract."""
+
+
+def system_resolver(host: str) -> list[str]:
+    """Resolve a hostname to its addresses with the OS resolver."""
+
+    return [str(info[4][0]) for info in socket.getaddrinfo(host, None)]
 
 
 class BrowserReadArguments(BaseModel):
@@ -92,17 +100,20 @@ class BrowserService:
         profile_dir: Path,
         playwright_factory: Callable[[], AbstractContextManager[PlaywrightSession]] = create_sync_playwright,
         max_visible_text_chars: int = 20_000,
+        resolver: Callable[[str], list[str]] | None = None,
     ) -> None:
         if max_visible_text_chars < 1:
             raise ValueError("max_visible_text_chars must be at least 1")
         self.profile_dir = profile_dir.resolve()
         self._playwright_factory = playwright_factory
         self.max_visible_text_chars = max_visible_text_chars
+        self._resolver = resolver
 
     def inspect(self, arguments: BrowserReadArguments) -> dict[str, object]:
         """Open one HTTP(S) URL and extract only read-only visible page metadata."""
 
         self._validate_url(arguments.url)
+        self._check_public(arguments.url)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         with self._playwright_factory() as playwright:
             context = playwright.chromium.launch_persistent_context(
@@ -111,8 +122,13 @@ class BrowserService:
                 headless=False,
             )
             try:
+                route = getattr(context, "route", None)
+                if route is not None:
+                    route("**/*", self._filter_request)
                 page = context.new_page()
                 page.goto(arguments.url, wait_until="domcontentloaded")
+                final_url = str(getattr(page, "url", "") or arguments.url)
+                self._check_public(final_url)
                 return {
                     "url": arguments.url,
                     "title": page.title(),
@@ -121,6 +137,34 @@ class BrowserService:
                 }
             finally:
                 context.close()
+
+    def _check_public(self, url: str) -> None:
+        """Refuse hosts that resolve to loopback, private or link-local addresses."""
+
+        host = urlsplit(url).hostname or ""
+        try:
+            addresses = [str(ipaddress.ip_address(host))]
+        except ValueError:
+            try:
+                addresses = (self._resolver or system_resolver)(host)
+            except OSError as exc:
+                raise BrowserAccessError(f"Could not resolve host: {host}") from exc
+        if not addresses or not all(
+            ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses
+        ):
+            raise BrowserAccessError("Refusing to open a private or local network address.")
+
+    def _filter_request(self, route: Any) -> None:
+        """Apply the same rule to redirects and page subresources."""
+
+        url = str(route.request.url)
+        if urlsplit(url).scheme in {"http", "https"}:
+            try:
+                self._check_public(url)
+            except BrowserAccessError:
+                route.abort()
+                return
+        route.continue_()
 
     @staticmethod
     def _validate_url(url: str) -> None:

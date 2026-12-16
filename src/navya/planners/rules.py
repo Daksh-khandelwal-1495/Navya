@@ -39,7 +39,11 @@ class RulePlanner:
         if not text:
             raise ValueError("A task goal cannot be empty.")
 
-        if _REFUSE.search(text):
+        # Words inside a URL or inside file content are data, not a requested action.
+        command = _URL.sub(" ", text)
+        if (body := _CREATE.search(command)) and body.group("content"):
+            command = command[: body.start("content")]
+        if _REFUSE.search(command):
             return TaskPlan(
                 goal=text,
                 summary="This request is prohibited or disabled in the MVP; it will be blocked.",

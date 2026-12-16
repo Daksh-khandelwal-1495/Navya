@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -12,9 +15,9 @@ from pydantic import BaseModel
 from rich.console import Console
 
 from navya.approvals import ApprovalRequest
-from navya.audit import AuditLogger
+from navya.audit import AuditLogger, verify_chain
 from navya.config import Settings
-from navya.controller import Approver, TaskController
+from navya.controller import Approver, CancellationToken, TaskController
 from navya.history import TaskHistory
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
@@ -169,13 +172,39 @@ KEEP_OPTION = typer.Option(
 )
 
 
+def stop_file(settings: Settings) -> Path:
+    return settings.data_dir / "STOP"
+
+
+@contextmanager
+def stop_controls(settings: Settings) -> Iterator[CancellationToken]:
+    """Emergency stop for one task: Ctrl+C or ``navya stop`` from another terminal."""
+
+    path = stop_file(settings)
+    path.unlink(missing_ok=True)  # a stale request must not block a new task
+    token = CancellationToken(stop_file=path)
+
+    def interrupt(_signum: int, _frame: object) -> None:
+        if token.cancelled:
+            raise KeyboardInterrupt  # second Ctrl+C: leave immediately
+        token.cancel()
+        console.print("Stop requested.", markup=False)
+
+    previous = signal.signal(signal.SIGINT, interrupt)
+    try:
+        yield token
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = False) -> None:
     if live:
         confirm_live()
     controller = build_controller(live=live, approver=cli_approver if live else None)
     shots_dir = controller.settings.data_dir / "screenshots"
     before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
-    result: TaskResult = controller.run(plan)
+    with stop_controls(controller.settings) as token:
+        result: TaskResult = controller.run(plan, token)
     created = sorted((set(shots_dir.glob("*.png")) if shots_dir.exists() else set()) - before)
     if created and not keep_screenshots:
         removed = cleanup_screenshots(created)
@@ -268,12 +297,20 @@ def call(
 @app.command()
 def log(
     count: Annotated[int, typer.Option("-n", help="Number of recent events.")] = 20,
+    verify: Annotated[bool, typer.Option("--verify", help="Check the log for tampering.")] = False,
 ) -> None:
-    """Show recent audit events."""
+    """Show recent audit events or verify the log's hash chain."""
 
     path = Settings.default().data_dir / "audit.jsonl"
     if not path.exists():
         console.print("No audit events yet.", markup=False)
+        return
+    if verify:
+        bad = verify_chain(path)
+        if bad is not None:
+            console.print(f"Audit log altered or damaged at line {bad}.", markup=False)
+            raise typer.Exit(code=1)
+        console.print("Audit log chain is intact.", markup=False)
         return
     for line in path.read_text(encoding="utf-8").splitlines()[-max(count, 1) :]:
         event = json.loads(line)
@@ -301,3 +338,13 @@ def history(
             f"{row.created_at} {row.state} {', '.join(row.tools) or '-'} - {row.goal}",
             markup=False,
         )
+
+
+@app.command()
+def stop() -> None:
+    """Emergency stop: cancel the task running from this folder."""
+
+    path = stop_file(Settings.default())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("stop", encoding="utf-8")
+    console.print("Stop requested.", markup=False)

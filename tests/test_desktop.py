@@ -14,30 +14,35 @@ from navya.schemas import RiskLevel, TaskPlan, TaskState, ToolCall
 from navya.tools.desktop import (
     DesktopAccessError,
     DesktopService,
+    WindowInfo,
     register_desktop_tools,
 )
 
 
 class FakeBackend:
-    def __init__(self, foreground: str = "Untitled - Notepad") -> None:
-        self.foreground = foreground
+    def __init__(self, foreground: str = "Untitled - Notepad", process: str = "Notepad.exe") -> None:
+        self.front = WindowInfo(1, foreground, process)
+        self.others: list[WindowInfo] = []
         self.calls: list[tuple] = []
 
     def launch(self, executable: str) -> None:
         self.calls.append(("launch", executable))
 
-    def foreground_title(self) -> str | None:
-        return self.foreground
+    def windows(self) -> list[WindowInfo]:
+        return [self.front, *self.others]
 
-    def list_controls(self, window_title: str) -> list[dict[str, str]]:
-        self.calls.append(("list", window_title))
+    def foreground(self) -> WindowInfo | None:
+        return self.front
+
+    def list_controls(self, handle: int) -> list[dict[str, str]]:
+        self.calls.append(("list", handle))
         return [{"name": "Text editor", "control_type": "Edit"}]
 
-    def click(self, window_title: str, control_name: str) -> None:
-        self.calls.append(("click", window_title, control_name))
+    def click(self, handle: int, control_name: str) -> None:
+        self.calls.append(("click", handle, control_name))
 
-    def type_text(self, window_title: str, control_name: str, text: str) -> None:
-        self.calls.append(("type", window_title, control_name, text))
+    def type_text(self, handle: int, control_name: str, text: str) -> None:
+        self.calls.append(("type", handle, control_name, text))
 
 
 def make_service(backend: FakeBackend | None = None, admin: bool = False):
@@ -92,8 +97,8 @@ def test_click_and_type_work_when_window_matches() -> None:
     service, backend = make_service()
     service.click("Untitled - Notepad", "Text editor")
     service.type_text("Untitled - Notepad", "Text editor", "hello")
-    assert ("click", "Untitled - Notepad", "Text editor") in backend.calls
-    assert ("type", "Untitled - Notepad", "Text editor", "hello") in backend.calls
+    assert ("click", 1, "Text editor") in backend.calls
+    assert ("type", 1, "Text editor", "hello") in backend.calls
 
 
 def test_password_fields_are_refused() -> None:

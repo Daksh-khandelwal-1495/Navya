@@ -61,3 +61,12 @@ def definition(
         timeout_seconds=timeout_seconds,
         verifier=verifier,
     )
+
+
+@pytest.fixture(autouse=True)
+def offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests offline: every hostname resolves to a public address."""
+
+    from navya.tools import browser
+
+    monkeypatch.setattr(browser, "system_resolver", lambda _host: ["93.184.216.34"], raising=False)

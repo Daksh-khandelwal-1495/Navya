@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +18,12 @@ DEFAULT_APP_ALLOWLIST: dict[str, str] = {
     "notepad": "notepad.exe",
     "calculator": "calc.exe",
 }
+# Processes allowed to own each app's window; a title alone proves nothing.
+APP_PROCESSES: dict[str, frozenset[str]] = {
+    "notepad": frozenset({"notepad.exe"}),
+    "calculator": frozenset({"calculatorapp.exe", "applicationframehost.exe", "calc.exe"}),
+}
+_SHARED_HOST = "applicationframehost.exe"  # hosts every UWP app, so title must be exact
 _CREDENTIAL_WORDS = re.compile(r"pass(word|phrase)?|pin\b|secret|token|credential|cvv|ssn", re.IGNORECASE)
 
 
@@ -24,14 +31,57 @@ class DesktopAccessError(ValueError):
     """Raised when a desktop operation falls outside the allowlisted contract."""
 
 
+@dataclass(frozen=True, slots=True)
+class WindowInfo:
+    """A top-level window and the executable that owns it."""
+
+    handle: int
+    title: str
+    process: str
+
+
 class DesktopBackend(Protocol):
     """OS-specific operations, replaceable by a fake in tests."""
 
     def launch(self, executable: str) -> None: ...
-    def foreground_title(self) -> str | None: ...
-    def list_controls(self, window_title: str) -> list[dict[str, str]]: ...
-    def click(self, window_title: str, control_name: str) -> None: ...
-    def type_text(self, window_title: str, control_name: str, text: str) -> None: ...
+    def windows(self) -> list[WindowInfo]: ...
+    def foreground(self) -> WindowInfo | None: ...
+    def list_controls(self, handle: int) -> list[dict[str, str]]: ...
+    def click(self, handle: int, control_name: str) -> None: ...
+    def type_text(self, handle: int, control_name: str, text: str) -> None: ...
+
+
+def escape_keys(text: str) -> str:
+    """Make text literal for pywinauto so it cannot send hotkeys like Win+R."""
+
+    return "".join(f"{{{char}}}" if char in "+^%~(){}" else char for char in text)
+
+
+def _window_info(handle: int) -> WindowInfo:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+    kernel32 = ctypes.WinDLL("kernel32")  # type: ignore[attr-defined,unused-ignore]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    hwnd = wintypes.HWND(handle)
+    title = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, title, 512)
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    name = ""
+    process = kernel32.OpenProcess(0x1000, False, pid.value)  # query limited information
+    if process:
+        buffer = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        if kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            name = buffer.value.rsplit("\\", 1)[-1]
+        kernel32.CloseHandle(process)
+    return WindowInfo(handle, title.value, name)
 
 
 def windows_is_admin() -> bool:
@@ -50,33 +100,44 @@ class PywinautoBackend:
     def launch(self, executable: str) -> None:
         subprocess.Popen([executable], shell=False)
 
-    def foreground_title(self) -> str | None:
-        from navya.tools.window import windows_foreground_title
-
-        return windows_foreground_title()
-
-    def _window(self, title: str) -> Any:
+    def windows(self) -> list[WindowInfo]:
         from pywinauto import Desktop  # type: ignore[import-untyped]
 
-        pattern = f".*{re.escape(title)}.*"
-        return Desktop(backend="uia").window(title_re=pattern, found_index=0)
+        return [_window_info(int(w.handle)) for w in Desktop(backend="uia").windows() if w.handle]
 
-    def list_controls(self, window_title: str) -> list[dict[str, str]]:
-        window = self._window(window_title)
+    def foreground(self) -> WindowInfo | None:
+        if sys.platform != "win32":
+            return None
+        import ctypes
+
+        handle = ctypes.windll.user32.GetForegroundWindow()  # type: ignore[attr-defined,unused-ignore]
+        return _window_info(int(handle)) if handle else None
+
+    def _window(self, handle: int) -> Any:
+        from pywinauto import Desktop
+
+        return Desktop(backend="uia").window(handle=handle)
+
+    def _control(self, handle: int, name: str) -> Any:
+        return self._window(handle).child_window(title=name, found_index=0).wrapper_object()
+
+    def list_controls(self, handle: int) -> list[dict[str, str]]:
         controls: list[dict[str, str]] = []
-        for item in window.descendants()[:200]:
+        for item in self._window(handle).wrapper_object().descendants()[:200]:
             info = item.element_info
             if info.name:
                 controls.append({"name": str(info.name), "control_type": str(info.control_type)})
         return controls
 
-    def click(self, window_title: str, control_name: str) -> None:
-        self._window(window_title).child_window(title=control_name, found_index=0).click_input()
+    def click(self, handle: int, control_name: str) -> None:
+        self._control(handle, control_name).click_input()
 
-    def type_text(self, window_title: str, control_name: str, text: str) -> None:
-        target = self._window(window_title).child_window(title=control_name, found_index=0)
+    def type_text(self, handle: int, control_name: str, text: str) -> None:
+        target = self._control(handle, control_name)
+        if target.element_info.element.CurrentIsPassword:
+            raise DesktopAccessError("Refusing to type into a password field.")
         target.set_focus()
-        target.type_keys(text, with_spaces=True, with_tabs=True, with_newlines=True)
+        target.type_keys(escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
 
 
 class DesktopService:
@@ -96,9 +157,18 @@ class DesktopService:
         if self._is_admin():
             raise DesktopAccessError("Refusing to operate while running as administrator.")
 
-    def _require_allowlisted_window(self, title: str) -> None:
-        if not any(name in title.lower() for name in self.allowed_apps):
-            raise DesktopAccessError("Window does not belong to an allowlisted application.")
+    def _allowed(self, window: WindowInfo, wanted: str) -> bool:
+        """Title matches the request AND an allowlisted executable owns the window."""
+
+        if wanted.casefold() not in window.title.casefold():
+            return False
+        process = window.process.casefold()
+        for app, executable in self.allowed_apps.items():
+            if process not in APP_PROCESSES.get(app, frozenset({executable.casefold()})):
+                continue
+            if process != _SHARED_HOST or window.title.casefold() == app:
+                return True
+        return False
 
     def open_app(self, app: str) -> dict[str, str]:
         """Launch an allowlisted application by its short name."""
@@ -113,32 +183,35 @@ class DesktopService:
     def inspect_window(self, title: str) -> list[dict[str, str]]:
         """List accessible controls of an allowlisted app's window."""
 
-        self._require_allowlisted_window(title)
-        return self._backend.list_controls(title)
+        for window in self._backend.windows():
+            if self._allowed(window, title):
+                return self._backend.list_controls(window.handle)
+        raise DesktopAccessError("No window of an allowlisted application matches that title.")
 
-    def _check_target(self, window_title: str) -> None:
+    def _check_target(self, window_title: str) -> int:
         self._guard()
-        self._require_allowlisted_window(window_title)
-        foreground = self._backend.foreground_title() or ""
-        if window_title.lower() not in foreground.lower():
+        front = self._backend.foreground()
+        if front is None or not self._allowed(front, window_title):
+            found = front.title if front else ""
             raise DesktopAccessError(
-                f"Target window is not in the foreground (found {foreground!r}); stopping."
+                f"Target window is not an allowlisted app in the foreground (found {found!r}); stopping."
             )
+        return front.handle
 
     def click(self, window_title: str, control_name: str) -> dict[str, str]:
         """Click a named control in the foreground allowlisted window."""
 
-        self._check_target(window_title)
-        self._backend.click(window_title, control_name)
+        handle = self._check_target(window_title)
+        self._backend.click(handle, control_name)
         return {"clicked": control_name}
 
     def type_text(self, window_title: str, control_name: str, text: str) -> dict[str, int | str]:
         """Type into a named control; credential-like fields are refused."""
 
-        self._check_target(window_title)
+        handle = self._check_target(window_title)
         if _CREDENTIAL_WORDS.search(control_name):
             raise DesktopAccessError("Refusing to type into a credential field.")
-        self._backend.type_text(window_title, control_name, text)
+        self._backend.type_text(handle, control_name, text)
         return {"typed_into": control_name, "characters": len(text)}
 
 

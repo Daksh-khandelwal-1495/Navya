@@ -90,7 +90,9 @@ def _prompt(tools: list[ToolInfo], max_steps: int) -> str:
 def _httpx_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     import httpx
 
-    response = httpx.post(url, json=payload, headers=headers, timeout=120.0)
+    # Loopback traffic must never be routed through an environment proxy.
+    local = (urlsplit(url).hostname or "") in _LOOPBACK
+    response = httpx.post(url, json=payload, headers=headers, timeout=120.0, trust_env=not local)
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict):
@@ -168,6 +170,8 @@ class CloudPlanner:
         post: Post | None = None,
         max_steps: int = 8,
     ) -> None:
+        if urlsplit(url).scheme != "https":
+            raise PlanningError("Cloud endpoint must use HTTPS; the API key is sent with requests.")
         self.model, self.tools, self.url, self.max_steps = model, tools, url, max_steps
         self._api_key = api_key
         self._post = post or _httpx_post

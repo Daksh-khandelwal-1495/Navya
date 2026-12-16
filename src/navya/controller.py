@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from pathlib import Path
 from threading import Event
 from typing import Any, ClassVar
 
@@ -27,10 +30,24 @@ from navya.schemas import (
 Approver = Callable[[ApprovalRequest], bool]
 
 
+_PUNCTUATION = "\"'()<>[]{},.;:!?"
+
+
+def named_in_goal(value: str, goal: str) -> bool:
+    """Whether ``value`` appears in the goal as a whole token, not a substring."""
+
+    def normal(token: str) -> str:
+        token = token.strip(_PUNCTUATION)
+        return token if "://" in token else token.casefold()
+
+    return normal(value) in {normal(t) for t in re.split(r"[\s\"'<>{}]+", goal)}
+
+
 class CancellationToken:
     """Cooperative cancel/pause signal checked at every action boundary."""
 
-    def __init__(self) -> None:
+    def __init__(self, stop_file: Path | None = None) -> None:
+        self.stop_file = stop_file
         self._cancel = Event()
         self._running = Event()
         self._running.set()
@@ -55,6 +72,8 @@ class CancellationToken:
     def cancelled(self) -> bool:
         """Whether cancellation has been requested."""
 
+        if self.stop_file is not None and self.stop_file.exists():
+            self.cancel()
         return self._cancel.is_set()
 
     @property
@@ -210,7 +229,7 @@ class TaskController:
                 (
                     field
                     for field in definition.goal_bound_fields
-                    if str(getattr(arguments, field, "")).lower() not in plan.goal.lower()
+                    if not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
                 ),
                 None,
             )
@@ -300,10 +319,10 @@ class TaskController:
                     )
 
             machine.transition(TaskState.VERIFYING)
-            result = self._execute(plan, definition, arguments, call.arguments)
+            result = self._execute(plan, definition, arguments, call.arguments, token)
             results.append(result)
             if not result.success:
-                machine.transition(TaskState.FAILED)
+                machine.transition(TaskState.CANCELLED if token.cancelled else TaskState.FAILED)
                 return finish(result.message)
             machine.transition(TaskState.RUNNING)
 
@@ -333,6 +352,7 @@ class TaskController:
         definition: ToolDefinition,
         arguments: BaseModel,
         raw_arguments: dict[str, Any],
+        token: CancellationToken,
     ) -> ToolResult:
         timeout = definition.timeout_seconds or self.settings.tool_timeout_seconds
         retries = 0 if definition.side_effecting else self.settings.max_retries
@@ -341,7 +361,14 @@ class TaskController:
             executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="navya-tool")
             future = executor.submit(definition.handler, arguments)
             try:
-                data = future.result(timeout=timeout)
+                if not self._await(future, timeout, token):
+                    message = "Task cancelled while the tool was running; it may still finish."
+                    self._audit(
+                        plan, definition.name, raw_arguments, definition.risk, "allowed",
+                        "cancelled", message,
+                    )
+                    return ToolResult(tool_name=definition.name, success=False, message=message)
+                data = future.result(timeout=0)
                 outcome = "failed"
                 if not isinstance(data, dict):
                     failure = "Tool returned an invalid result payload."
@@ -372,6 +399,18 @@ class TaskController:
                 failure + suffix,
             )
         return ToolResult(tool_name=definition.name, success=False, message=failure)
+
+    @staticmethod
+    def _await(future: Future[Any], timeout: float, token: CancellationToken) -> bool:
+        """Wait for a tool; False if cancelled first, TimeoutError past the deadline."""
+
+        deadline = time.monotonic() + timeout
+        while not wait([future], timeout=min(0.05, timeout)).done:
+            if token.cancelled:
+                return False
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+        return True
 
     def _finalize(
         self,

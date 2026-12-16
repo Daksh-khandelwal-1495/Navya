@@ -206,7 +206,12 @@ class DesktopService:
             if front is None or front.handle != matches[0].handle:
                 self._backend.focus(matches[0].handle)
         front = self._backend.foreground()
-        if not matches or front is None or front.handle != matches[0].handle:
+        if not matches:
+            raise DesktopAccessError(
+                f"No allowlisted app window matching {window_title!r} is open in the foreground. "
+                "Open it with desktop.open_app, then desktop.inspect_window."
+            )
+        if front is None or front.handle != matches[0].handle:
             found = front.title if front else ""
             raise DesktopAccessError(
                 f"Target window is not an allowlisted app in the foreground (found {found!r}); stopping."

@@ -14,9 +14,19 @@ from navya.controller import CancellationToken, TaskController
 from navya.planner import PlanningError
 from navya.planners.model import ToolInfo
 from navya.planners.rules import is_prohibited
-from navya.schemas import TaskPlan, TaskResult, TaskState, ToolCall, ToolResult
+from navya.registry import UnknownToolError
+from navya.schemas import (
+    RiskLevel,
+    TaskPlan,
+    TaskResult,
+    TaskState,
+    ToolCall,
+    ToolResult,
+)
+from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
 
-_MAX_OBSERVATION_CHARS = 4_000
+_MAX_OBSERVATION_CHARS = 6_000
+_STEPS_PER_TURN = 3  # small turns let the model look before it acts
 _CORRECTIONS = 2  # extra chances to fix an unusable reply; nothing runs meanwhile
 
 
@@ -41,7 +51,9 @@ class _Turn(BaseModel):
     steps: list[_Step] = []
 
 
-def _turn_schema(tools: list[ToolInfo], answer_only: bool = False) -> dict[str, Any]:
+def _turn_schema(
+    tools: list[ToolInfo], answer_only: bool = False, limit: int = _STEPS_PER_TURN
+) -> dict[str, Any]:
     """JSON schema that only admits registered tool names and their arguments."""
 
     def option(tool: ToolInfo) -> dict[str, Any]:
@@ -64,7 +76,11 @@ def _turn_schema(tools: list[ToolInfo], answer_only: bool = False) -> dict[str, 
         }
 
     done: dict[str, Any] = {"type": "boolean"}
-    steps: dict[str, Any] = {"type": "array", "items": {"anyOf": [option(t) for t in tools]}}
+    steps: dict[str, Any] = {
+        "type": "array",
+        "maxItems": limit,
+        "items": {"anyOf": [option(t) for t in tools]},
+    }
     if answer_only:
         done["enum"] = [True]
         steps = {"type": "array", "maxItems": 0}
@@ -95,13 +111,31 @@ class AgentOutcome:
         )
 
 
+def relevant_tools(goal: str, tools: list[ToolInfo]) -> list[ToolInfo]:
+    """Drop tools that cannot succeed for this goal, so small models pick better.
+
+    This only narrows what is offered; the controller still enforces every rule.
+    """
+
+    has_url = re.search(r"https?://", goal, re.IGNORECASE) is not None
+    has_app = any(app in goal.casefold() for app in DEFAULT_APP_ALLOWLIST)
+    return [
+        t
+        for t in tools
+        if (has_url or not t.name.startswith("browser."))
+        and (has_app or not t.name.startswith("desktop."))
+    ]
+
+
 def _system_prompt(tools: list[ToolInfo], max_steps: int) -> str:
     catalogue = "\n".join(f"- {t.name}({json.dumps(t.arguments)}): {t.description}" for t in tools)
     return (
         "You are Navya, a careful desktop assistant working one turn at a time. Reply with ONLY a "
         'JSON object: {"done": bool, "answer": str, "steps": [{"name": str, "arguments": object, '
         '"expected_outcome": str}]}. Request the next tool steps, or set done=true with your answer '
-        f"and no steps. At most {max_steps} steps in total. Only these tools:\n{catalogue}\n"
+        f"and no steps. At most {_STEPS_PER_TURN} steps per turn and {max_steps} in total. "
+        "Before clicking or typing, use desktop.inspect_window and copy control names exactly "
+        f"as listed. Only these tools:\n{catalogue}\n"
         'Example for the goal "what files do I have": {"done": false, "answer": "", "steps": '
         '[{"name": "workspace.list_files", "arguments": {}, "expected_outcome": "file names"}]}. '
         "Then, once observations contain what you need, reply done=true with the answer. "
@@ -126,17 +160,18 @@ class Agent:
         self.model, self.controller, self.tools, self.max_turns = model, controller, tools, max_turns
 
     def _ask(
-        self, goal: str, observations: list[dict[str, Any]], answer_only: bool
+        self, goal: str, observations: list[dict[str, Any]], answer_only: bool, limit: int
     ) -> _Turn:
         """Get one valid turn, telling the model what was wrong if it must retry."""
 
-        system = _system_prompt(self.tools, self.controller.settings.max_steps)
+        offered = relevant_tools(goal, self.tools)
+        system = _system_prompt(offered, self.controller.settings.max_steps)
         request: dict[str, Any] = {"goal": goal, "observations": observations}
         for attempt in range(_CORRECTIONS + 1):
             reply = self.model.complete(
                 system,
                 json.dumps(request, default=str),
-                schema=_turn_schema(self.tools, answer_only),
+                schema=_turn_schema(offered, answer_only, limit),
             )
             try:
                 return self._parse(reply)
@@ -160,6 +195,15 @@ class Agent:
         if not turn.steps and not (turn.done and turn.answer.strip()):
             raise PlanningError("Model gave neither steps nor an answer.")
         return turn
+
+    def _repeatable(self, name: str) -> bool:
+        """Clicking or typing twice is legitimate; re-reading or re-writing is a loop."""
+
+        try:
+            risk = self.controller.registry.get(name).risk
+        except UnknownToolError:
+            return False
+        return risk is RiskLevel.INTERACTIVE and not self.controller.settings.dry_run
 
     def run(self, goal: str, token: CancellationToken | None = None) -> AgentOutcome:
         """Work on a goal until the model finishes or a limit or gate stops it."""
@@ -198,7 +242,9 @@ class Agent:
             if token.cancelled:
                 return outcome(TaskState.CANCELLED, error="Task cancelled.")
             try:
-                turn = self._ask(goal, observations, answer_only)
+                remaining = self.controller.settings.max_steps - len(calls)
+                limit = max(1, min(_STEPS_PER_TURN, remaining))
+                turn = self._ask(goal, observations, answer_only, limit)
                 new_calls = [
                     ToolCall(
                         name=s.name,
@@ -210,7 +256,11 @@ class Agent:
             except (PlanningError, ValidationError) as exc:
                 return outcome(TaskState.FAILED, error=str(exc))
             keys = [json.dumps([c.name, c.arguments], sort_keys=True) for c in new_calls]
-            fresh = [c for c, key in zip(new_calls, keys, strict=True) if key not in ran]
+            fresh = [
+                c
+                for c, key in zip(new_calls, keys, strict=True)
+                if key not in ran or self._repeatable(c.name)
+            ]
             if new_calls and (answer_only or not fresh):
                 answer_only = True  # it is going in circles: next turn must answer
                 continue

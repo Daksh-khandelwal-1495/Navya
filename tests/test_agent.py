@@ -220,3 +220,36 @@ def test_cli_hides_model_claims_when_a_step_was_skipped(tmp_path: Path, monkeypa
     assert "has been created" not in result.stdout
     assert "Not done (dry run): workspace.create_text_file" in result.stdout
     assert "--live" in result.stdout
+
+
+def test_agent_takes_small_turns_within_the_remaining_budget(runtime_factory) -> None:
+    model = Script(turn(steps=[step("a"), step("b")]), turn(done=True, answer="a"))
+    make(runtime_factory, model, max_steps=8).run("g")
+    assert model.schema["properties"]["steps"]["maxItems"] == 3
+    model = Script(turn(steps=[step("a"), step("b")]), turn(done=True, answer="a"))
+    make(runtime_factory, model, max_steps=3).run("g")
+    assert model.schema["properties"]["steps"]["maxItems"] == 1
+
+
+def test_agent_may_repeat_an_interactive_action(runtime_factory) -> None:
+    model = Script(turn(steps=[step("1")]), turn(steps=[step("1")]), turn(done=True, answer="a"))
+    outcome = make(
+        runtime_factory, model, risk=RiskLevel.INTERACTIVE, dry_run=False, approver=lambda _r: True
+    ).run("g")
+    assert len(outcome.results) == 2
+
+
+@pytest.mark.parametrize(
+    "goal, offered",
+    [
+        ("what time is it", {"system.time"}),
+        ("read https://example.com/x", {"system.time", "browser.read_page"}),
+        ("open Calculator and add", {"system.time", "desktop.click", "desktop.open_app"}),
+    ],
+)
+def test_agent_only_offers_tools_that_could_work(goal: str, offered: set[str]) -> None:
+    from navya.agent import relevant_tools
+
+    names = ("system.time", "browser.read_page", "desktop.click", "desktop.open_app")
+    tools = [ToolInfo(n, "d", {}) for n in names]
+    assert {t.name for t in relevant_tools(goal, tools)} == offered

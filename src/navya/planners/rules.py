@@ -15,7 +15,7 @@ _REFUSE = re.compile(
     re.IGNORECASE,
 )
 _CREATE = re.compile(
-    rf"\bcreate\b.*?\b{_FILE}(?:\s+with\s+(?:(?:this|the)\s+)?(?:text|content)?\s*:?\s*(?P<content>.*))?$",
+    rf"\bcreate\b.*?\b{_FILE}(?:\s+(?:with\s+(?:(?:this|the)\s+)?(?:text|content)?|containing(?:\s+(?:the\s+)?text)?|that\s+says|saying)\s*:?\s*(?P<content>.*))?$",
     re.IGNORECASE | re.DOTALL,
 )
 _READ = re.compile(rf"\bread\b(?:\s+the)?(?:\s+file)?\s+{_FILE}", re.IGNORECASE)
@@ -29,6 +29,18 @@ def _step(name: str, arguments: dict[str, str], outcome: str) -> ToolCall:
     return ToolCall(name=name, arguments=arguments, expected_outcome=outcome)
 
 
+def is_prohibited(goal: str) -> bool:
+    """Whether the goal asks for something Navya never does.
+
+    Words inside a URL or inside file content are data, not a requested action.
+    """
+
+    command = _URL.sub(" ", goal)
+    if (body := _CREATE.search(command)) and body.group("content"):
+        command = command[: body.start("content")]
+    return _REFUSE.search(command) is not None
+
+
 class RulePlanner:
     """Maps recognised phrasings to typed tool calls; never invents capabilities."""
 
@@ -39,11 +51,7 @@ class RulePlanner:
         if not text:
             raise ValueError("A task goal cannot be empty.")
 
-        # Words inside a URL or inside file content are data, not a requested action.
-        command = _URL.sub(" ", text)
-        if (body := _CREATE.search(command)) and body.group("content"):
-            command = command[: body.start("content")]
-        if _REFUSE.search(command):
+        if is_prohibited(text):
             return TaskPlan(
                 goal=text,
                 summary="This request is prohibited or disabled in the MVP; it will be blocked.",

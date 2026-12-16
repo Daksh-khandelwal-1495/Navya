@@ -31,7 +31,8 @@ class Script:
         self.replies = list(replies)
         self.prompts: list[tuple[str, str]] = []
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+        self.schema = schema
         self.prompts.append((system, user))
         return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
 
@@ -57,9 +58,10 @@ def test_agent_feeds_tool_results_back_and_answers(runtime_factory) -> None:
 
 
 def test_agent_stops_at_turn_limit(runtime_factory) -> None:
-    outcome = make(runtime_factory, Script(turn(steps=[step("x")])), max_turns=3).run("loop")
+    model = Script(*[turn(steps=[step(str(n))]) for n in range(5)])
+    outcome = make(runtime_factory, model, max_turns=3).run("loop")
     assert outcome.state is TaskState.FAILED
-    assert len(outcome.results) == 3
+    assert len(outcome.results) == 2  # the last turn may only answer
 
 
 def test_agent_enforces_total_step_budget(runtime_factory) -> None:
@@ -121,3 +123,100 @@ def test_doctor_reports_intelligence_without_printing_keys(tmp_path: Path, monke
     assert "rules" in result.stdout.lower()
     assert "not reachable" in result.stdout.lower()
     assert "sk-should-not-print" not in result.stdout
+
+
+def test_agent_constrains_output_to_real_tool_names_and_arguments(runtime_factory) -> None:
+    model = Script(turn(done=True, answer="a"))
+    make(runtime_factory, model).run("g")
+    options = model.schema["properties"]["steps"]["items"]["anyOf"]
+    assert [o["properties"]["name"]["enum"] for o in options] == [["test.echo"]]
+    assert options[0]["properties"]["arguments"]["required"] == ["message"]
+
+
+def test_agent_lets_model_correct_an_invalid_reply(runtime_factory) -> None:
+    model = Script(turn(steps=[step("x", name="Read notes.md")]), turn(done=True, answer="fixed"))
+    outcome = make(runtime_factory, model).run("g")
+    assert outcome.state is TaskState.COMPLETED
+    assert outcome.answer == "fixed"
+    assert "unknown tool" in model.prompts[1][1]
+    assert outcome.results == []
+
+
+def test_agent_gives_up_after_two_corrections(runtime_factory) -> None:
+    model = Script("nonsense")
+    outcome = make(runtime_factory, model).run("g")
+    assert outcome.state is TaskState.FAILED
+    assert len(model.prompts) == 3
+
+
+def test_ollama_sends_schema_and_deterministic_options() -> None:
+    from navya.planners.model import OllamaPlanner
+
+    sent: list[dict] = []
+
+    def post(_url, payload, _headers):
+        sent.append(payload)
+        return {"message": {"content": "{}"}}
+
+    OllamaPlanner("m", [], post=post).complete("s", "u", schema={"type": "object"})
+    assert sent[0]["format"] == {"type": "object"}
+    assert sent[0]["options"] == {"temperature": 0, "num_ctx": 8192}
+
+
+@pytest.mark.parametrize("goal", ["Delete notes.md", "Send an email to Sam"])
+def test_agent_refuses_prohibited_goals_without_asking_the_model(runtime_factory, goal: str) -> None:
+    from navya.tools.system import register_policy_tools
+
+    model = Script(turn(done=True, answer="Done, deleted."))
+    agent = make(runtime_factory, model)
+    register_policy_tools(agent.controller.registry)
+    outcome = agent.run(goal)
+    assert outcome.state is TaskState.FAILED
+    assert "prohibited" in (outcome.error or "")
+    assert outcome.answer == ""
+    assert model.prompts == []
+
+
+def test_agent_never_reruns_an_identical_step_and_forces_an_answer(runtime_factory) -> None:
+    model = Script(turn(steps=[step("x")]), turn(steps=[step("x")]), turn(done=True, answer="a"))
+    outcome = make(runtime_factory, model).run("g")
+    assert outcome.state is TaskState.COMPLETED
+    assert len(outcome.results) == 1
+    assert model.schema["properties"]["steps"] == {"type": "array", "maxItems": 0}
+    assert model.schema["properties"]["done"] == {"type": "boolean", "enum": [True]}
+
+
+def test_agent_can_recover_from_a_failed_step(runtime_factory) -> None:
+    model = Script(turn(steps=[step("boom")]), turn(done=True, answer="that file is missing"))
+    settings, registry, policy, audit = runtime_factory()
+
+    def fail(_a):
+        raise ValueError("does not exist")
+
+    registry.register(definition(handler=fail))
+    outcome = Agent(model, TaskController(settings, registry, policy, audit), TOOLS).run("g")
+    assert outcome.state is TaskState.COMPLETED
+    assert "does not exist" in model.prompts[1][1]
+    assert outcome.results[0].success is False
+
+
+def test_cli_agent_states_what_really_changed(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "make_model", lambda _k, _t: Script(turn(done=True, answer="I saved it")))
+    result = CliRunner().invoke(cli.app, ["agent", "save a note"])
+    assert "Dry run: nothing on this computer was changed." in result.stdout
+
+
+def test_cli_hides_model_claims_when_a_step_was_skipped(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    write = {
+        "name": "workspace.create_text_file",
+        "arguments": {"relative_path": "a.txt", "content": "x"},
+        "expected_outcome": "o",
+    }
+    model = Script(turn(steps=[write]), turn(done=True, answer="The file has been created"))
+    monkeypatch.setattr(cli, "make_model", lambda _k, _t: model)
+    result = CliRunner().invoke(cli.app, ["agent", "save a note"])
+    assert "has been created" not in result.stdout
+    assert "Not done (dry run): workspace.create_text_file" in result.stdout
+    assert "--live" in result.stdout

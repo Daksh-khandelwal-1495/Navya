@@ -73,7 +73,8 @@ Model output must be strict JSON naming registered tools only. It cannot add too
 By default there is **no AI**: the `rules` planner matches fixed phrases. A language model is used only if you configure one (`navya doctor` shows what is available).
 
 ```powershell
-$env:NAVYA_OLLAMA_MODEL = "<a model you have pulled>"    # local, nothing leaves the machine
+ollama pull qwen2.5:3b                                  # once, about 1.9 GB
+$env:NAVYA_OLLAMA_MODEL = "qwen2.5:3b"                   # local, nothing leaves the machine
 navya agent "Read notes.md in my workspace and summarise it"
 
 $env:NAVYA_CLOUD_ENABLED = "1"                           # cloud (Anthropic Messages API)
@@ -100,7 +101,7 @@ navya agent "..." --model cloud
 - Voice and a graphical UI are out of MVP scope (later phases).
 - Desktop control uses UI Automation control names only; no coordinate clicks or OCR.
 - The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
-- The Ollama and cloud adapters are tested with stand-in replies, never yet with a real model.
+- The agent has been tried with `qwen2.5:3b` on simple one or two step tasks (about 15 s each on a GTX 1650). A small model can pick unneeded tools or misstate results, so check its answer against the listed steps. The cloud adapter has never run against the real service.
 - No vision: the model never sees screenshot images. No voice or graphical UI.
 - Desktop click and type have only been tested with a fake backend.
 

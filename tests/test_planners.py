@@ -189,3 +189,16 @@ def test_cloud_planner_uses_env_model_and_parses() -> None:
     _url, payload, headers = post.calls[0]
     assert payload["model"] == "model-x"
     assert headers["x-api-key"] == "k"
+
+
+@pytest.mark.parametrize(
+    "goal",
+    [
+        "Create a file named todo.txt containing: buy milk",
+        "Create a file todo.txt that says buy milk",
+    ],
+)
+def test_rules_treat_other_content_phrasings_as_data(goal: str) -> None:
+    plan = RulePlanner().plan(goal)
+    assert names(plan) == ["workspace.create_text_file"]
+    assert plan.steps[0].arguments["content"] == "buy milk"

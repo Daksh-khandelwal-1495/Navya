@@ -388,7 +388,7 @@ def agent(
 
     if not goal.strip():
         raise typer.BadParameter("A task goal cannot be empty.")
-    infos = tool_infos(build_controller().registry)
+    infos = [t for t in tool_infos(build_controller().registry) if t.name != "system.echo"]
     try:
         engine = make_model(model, infos)
     except PlanningError as exc:
@@ -410,8 +410,22 @@ def agent(
     for item in outcome.results:
         status_word = "skipped" if item.skipped else "ok" if item.success else "failed"
         console.print(f"  {item.tool_name}: {status_word} - {item.message}", markup=False)
-    if outcome.answer:
-        console.print(f"Answer: {scrub(outcome.answer)}", markup=False)
+    changed = [
+        r for r in outcome.results
+        if r.success and not r.skipped and controller.registry.get(r.tool_name).side_effecting
+    ]
+    if not live:
+        console.print("Dry run: nothing on this computer was changed.", markup=False)
+    elif not changed:
+        console.print("No files or apps were changed.", markup=False)
+    skipped = sorted({r.tool_name for r in outcome.results if r.skipped})
+    if skipped:
+        # The model may describe skipped work as done, so its wording is not shown.
+        console.print(
+            f"Not done (dry run): {', '.join(skipped)}. Add --live to perform it.", markup=False
+        )
+    elif outcome.answer:
+        console.print(f"Model's answer (unverified): {scrub(outcome.answer)}", markup=False)
     if outcome.error:
         console.print(f"Stopped: {scrub(outcome.error)}", markup=False)
     if outcome.state.value != "completed":

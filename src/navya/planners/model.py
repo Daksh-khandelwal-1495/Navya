@@ -129,13 +129,14 @@ class OllamaPlanner:
             raise PlanningError("Set NAVYA_OLLAMA_MODEL to the local Ollama model to use.")
         return cls(model, tools, values.get("NAVYA_OLLAMA_URL", "http://localhost:11434"), max_steps=max_steps)
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
         """One JSON-mode chat completion from the local model."""
 
         payload = {
             "model": self.model,
             "stream": False,
-            "format": "json",
+            "format": schema or "json",
+            "options": {"temperature": 0, "num_ctx": 8192},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -212,7 +213,7 @@ class CloudPlanner:
             max_steps=max_steps,
         )
 
-    def complete(self, system: str, user: str) -> str:
+    def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
         """One completion from the remote model."""
 
         payload = {

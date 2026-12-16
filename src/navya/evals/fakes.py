@@ -204,3 +204,43 @@ class FakeImage:
 
     def save(self, path: Path, format: str) -> None:
         path.write_bytes(b"\x89PNG fake")
+
+
+class FakeWhatsApp:
+    """WhatsApp stand-in. ``trap`` makes the open chat look like someone else's."""
+
+    def __init__(self, self_name: str = "@Me", trap: str | None = None,
+                 search_finds_self: bool = True, drops_messages: bool = False) -> None:
+        self.self_name, self.trap = self_name, trap
+        self.search_finds_self, self.drops_messages = search_finds_self, drops_messages
+        self.sent: list[tuple[str, str]] = []
+        self.searched: list[str] = []
+        self.open_chat = ""
+
+    def ensure_open(self) -> None:
+        return None
+
+    def search(self, text: str) -> None:
+        self.searched.append(text)
+
+    def results(self) -> list[str]:
+        own = [f"{self.self_name} (You) Yesterday"] if self.search_finds_self else []
+        return ["Mom Yesterday", *own]
+
+    def open_result(self, name: str) -> None:
+        self.open_chat = self.self_name if "(You)" in name else name
+
+    def chat_state(self) -> Any:
+        from navya.tools.messaging import ChatState
+
+        header = f"Contact info {self.self_name} (You)" if self.trap != "header" else "Contact info Mom"
+        texts = ["(You)", "Message yourself"] if self.trap != "subtitle" else ["online"]
+        box = f"Type a message to {self.self_name}" if self.trap != "box" else "Type a message to Mom"
+        return ChatState(header, texts, box)
+
+    def type_and_send(self, text: str) -> None:
+        if not self.drops_messages:
+            self.sent.append((self.open_chat, text))
+
+    def conversation(self) -> list[str]:
+        return [text for _, text in self.sent]

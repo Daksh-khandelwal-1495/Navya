@@ -34,8 +34,20 @@ Observer = Callable[[str], None]
 _PUNCTUATION = "\"'()<>[]{},.;:!?"
 
 
+def _phrase(text: str) -> str:
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text.casefold())
+    return " ".join(text.split()).strip("\"'“”‘’ ")
+
+
 def named_in_goal(value: str, goal: str) -> bool:
-    """Whether ``value`` appears in the goal as a whole token, not a substring."""
+    """Whether ``value`` appears in the goal: a whole token, or for several words a
+    whole phrase (spacing before punctuation and letter case ignored)."""
+
+    if len(value.split()) > 1:
+        phrase = _phrase(value)
+        return bool(phrase) and re.search(
+            rf"(?<!\w){re.escape(phrase)}(?!\w)", _phrase(goal)
+        ) is not None
 
     def normal(token: str) -> str:
         token = token.strip(_PUNCTUATION)
@@ -256,7 +268,7 @@ class TaskController:
                     definition.risk,
                 )
 
-            decision = self.policy.evaluate(definition.risk)
+            decision = self.policy.evaluate(definition.risk, definition.name)
             if not decision.allowed:
                 return stop(
                     call, TaskState.FAILED, decision.reason, "rejected", "blocked", decision.risk

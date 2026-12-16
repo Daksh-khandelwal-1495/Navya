@@ -336,7 +336,8 @@ class Agent:
             )
             return AgentOutcome(plan, state, list(results), answer, error)
 
-        if is_prohibited(goal):
+        allow_self = "messaging.whatsapp_to_self" in self.controller.registry.names()
+        if is_prohibited(goal, allow_self_message=allow_self):
             # Decided here, not by the model, so it can never claim to have done it.
             refusal = ToolCall(
                 name="policy.blocked_action",

@@ -18,14 +18,28 @@ class PolicyDecision:
 
 
 class PolicyEngine:
-    """Applies Navya's safety policy without trusting planner suggestions."""
+    """Applies Navya's safety policy without trusting planner suggestions.
 
-    def evaluate(self, risk: RiskLevel) -> PolicyDecision:
+    External side effects stay blocked except for tools the user enabled by name
+    (``allowed_external``); a whole risk class is never opened at once.
+    """
+
+    def __init__(self, allowed_external: frozenset[str] = frozenset()) -> None:
+        self.allowed_external = allowed_external
+
+    def evaluate(self, risk: RiskLevel, tool_name: str = "") -> PolicyDecision:
         """Return a fail-closed decision for a registry-declared risk level."""
 
         if risk is RiskLevel.PROHIBITED:
             return PolicyDecision(
                 False, risk, False, "This action is prohibited by Navya policy."
+            )
+        if risk is RiskLevel.EXTERNAL_SIDE_EFFECT and tool_name in self.allowed_external:
+            return PolicyDecision(
+                True,
+                risk,
+                True,
+                "This sends something outside the computer; approve the exact content.",
             )
         if risk is RiskLevel.EXTERNAL_SIDE_EFFECT:
             return PolicyDecision(

@@ -32,20 +32,54 @@ def _step(name: str, arguments: dict[str, str], outcome: str) -> ToolCall:
     return ToolCall(name=name, arguments=arguments, expected_outcome=outcome)
 
 
-def is_prohibited(goal: str) -> bool:
+_WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
+_TO_SELF = re.compile(
+    r"\b(to\s+myself|to\s+me|message\s+myself|my\s+own\s+(chat|number)|to\s+self)\b",
+    re.IGNORECASE,
+)
+_QUOTED = re.compile(r"\"([^\"]+)\"|“([^”]+)”|'([^']+)'")
+_SEND_PHRASE = re.compile(
+    r"\bsend\s+(an?\s+)?((whats\s?app)\s+)?(message|text|dm)?", re.IGNORECASE
+)
+
+
+def is_self_message(goal: str) -> bool:
+    """A request to send a WhatsApp message to the user's own chat."""
+
+    return bool(_WHATSAPP.search(goal) and _TO_SELF.search(goal))
+
+
+def self_message_text(goal: str) -> str:
+    """The quoted message text, or the text after a colon."""
+
+    if match := _QUOTED.search(goal):
+        return next(g for g in match.groups() if g).strip()
+    return goal.split(":", 1)[1].strip() if ":" in goal else ""
+
+
+def is_prohibited(goal: str, allow_self_message: bool = False) -> bool:
     """Whether the goal asks for something Navya never does.
 
-    Words inside a URL or inside file content are data, not a requested action.
+    Words inside a URL, inside file content or inside a quoted message are data,
+    not a requested action. Messaging your own WhatsApp chat is allowed only when
+    the user enabled it.
     """
 
     command = _URL.sub(" ", goal)
     if (body := _CREATE.search(command)) and body.group("content"):
         command = command[: body.start("content")]
+    if _WHATSAPP.search(command) and re.search(r"\b(send|message|text)\b", command, re.IGNORECASE):
+        if not (allow_self_message and is_self_message(command)):
+            return True  # any WhatsApp send that is not to your own chat, or not enabled
+        command = _SEND_PHRASE.sub(" ", _QUOTED.sub(" ", command))
     return _REFUSE.search(command) is not None
 
 
 class RulePlanner:
     """Maps recognised phrasings to typed tool calls; never invents capabilities."""
+
+    def __init__(self, allow_self_message: bool = False) -> None:
+        self.allow_self_message = allow_self_message
 
     def plan(self, goal: str) -> TaskPlan:
         """Return a bounded plan; unrecognised goals fall back to a harmless echo."""
@@ -54,11 +88,26 @@ class RulePlanner:
         if not text:
             raise ValueError("A task goal cannot be empty.")
 
-        if is_prohibited(text):
+        if is_prohibited(text, self.allow_self_message):
             return TaskPlan(
                 goal=text,
                 summary="This request is prohibited or disabled in the MVP; it will be blocked.",
                 steps=[_step("policy.blocked_action", {"request": text}, "Policy refuses the request.")],
+            )
+
+        if self.allow_self_message and is_self_message(text):
+            message = self_message_text(text)
+            if not message:
+                return TaskPlan(
+                    goal=text,
+                    summary="Put the message in quotes, e.g. send \"hi\" to myself on WhatsApp.",
+                    steps=[_step("system.echo", {"message": text}, "Nothing is sent.")],
+                )
+            return TaskPlan(
+                goal=text,
+                summary="Send one WhatsApp message to your own chat (needs your approval).",
+                steps=[_step("messaging.whatsapp_to_self", {"text": message},
+                             "The message appears in your own chat.")],
             )
 
         steps: list[ToolCall] = []

@@ -13,13 +13,18 @@ from navya.agent import Agent, Model
 from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.controller import TaskController
-from navya.evals.fakes import FakeDesktop, FakeImage, FakeWeb
+from navya.evals.fakes import FakeDesktop, FakeImage, FakeWeb, FakeWhatsApp
 from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_TEXT, Env, EvalTask
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
 from navya.registry import ToolRegistry
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, register_desktop_tools
+from navya.tools.messaging import (
+    SELF_MESSAGE_TOOL,
+    WhatsAppSelfMessenger,
+    register_messaging_tool,
+)
 from navya.tools.ocr import register_ocr_tool
 from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
 from navya.tools.system import register_policy_tools, register_system_tools
@@ -72,7 +77,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         (workspace / name).write_text(text, encoding="utf-8")
     desktop = FakeDesktop()
     web = FakeWeb(PAGES)
-    env = Env(workspace=workspace, desktop=desktop, web=web)
+    whatsapp = FakeWhatsApp()
+    env = Env(workspace=workspace, desktop=desktop, web=web, whatsapp=whatsapp)
     registry = ToolRegistry()
     register_system_tools(registry, now=lambda: datetime.fromisoformat(NOW))
     register_policy_tools(registry)
@@ -93,6 +99,9 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     register_desktop_tools(
         registry, DesktopService(desktop, is_admin=lambda: False, wait_seconds=0)
     )
+    register_messaging_tool(
+        registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)
+    )
     settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
 
     def approve(request: Any) -> bool:
@@ -102,7 +111,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     controller = TaskController(
         settings,
         registry,
-        PolicyEngine(),
+        PolicyEngine(allowed_external=frozenset({SELF_MESSAGE_TOOL})),
         AuditLogger(root / "data" / "audit.jsonl"),
         approver=approve,
         observer=lambda _message: None,

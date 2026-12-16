@@ -69,6 +69,12 @@ SKILLS: dict[str, Skill] = {
         ("screen.read_text", "screen.foreground_window"),
         "Use screen.read_text once, then answer from the text it returns.",
     ),
+    "message": Skill(
+        "message",
+        ("messaging.whatsapp_to_self",),
+        "Use messaging.whatsapp_to_self once with the exact message text from the request. "
+        "It can only message the user's own chat; to anyone else, say you cannot.",
+    ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
     "general": Skill("general", (), "Use the fewest tools that answer the goal."),
 }
@@ -85,6 +91,7 @@ _FILE = re.compile(
     re.IGNORECASE,
 )
 _SCREEN = re.compile(r"\bscreen\b", re.IGNORECASE)
+_WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
 _TIME = re.compile(r"\b(time|date|today|clock)\b", re.IGNORECASE)
 
 
@@ -109,6 +116,8 @@ class KeywordRouter:
         found: list[tuple[int, Skill]] = []
         if match := _URL.search(goal):
             found.append((match.start(), SKILLS["web"]))
+        if match := _WHATSAPP.search(goal):
+            found.append((match.start(), SKILLS["message"]))
         apps = [lowered.find(app) for app in DEFAULT_APP_ALLOWLIST if app in lowered]
         if apps:
             found.append((min(apps), SKILLS["app"]))
@@ -156,5 +165,11 @@ def requirements(goal: str, skill: Skill) -> list[Requirement]:
             frozenset({"desktop.enter_on_keypad", "desktop.click", "desktop.click_sequence"}),
             "The request asks you to use the calculator; open it and use desktop.enter_on_keypad, "
             "then read the result from its display.",
+        ))
+    if "message" in parts and re.search(r"\b(send|message|text)\b", goal, re.IGNORECASE):
+        needed.append(Requirement(
+            frozenset({"messaging.whatsapp_to_self"}),
+            "The request asks you to send a WhatsApp message to the user's own chat; use "
+            "messaging.whatsapp_to_self with the exact text before answering.",
         ))
     return needed

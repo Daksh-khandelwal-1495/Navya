@@ -415,8 +415,12 @@ class NavyaApp:
 
         row_frame = ttk.Frame(body, padding=(0, 18, 0, 0))
         row_frame.pack(fill="x")
-        ttk.Button(row_frame, text="Approve once", style="Accent.TButton",
-                   command=lambda: choose(True)).pack(side="right")
+        external = "external_side_effect" in request.consequence
+        if external:
+            tk.Label(body, text="This sends a message outside your computer.", bg=BG, fg=BAD,
+                     font=(FONT, 10, "bold")).pack(anchor="w", pady=(12, 0), before=row_frame)
+        ttk.Button(row_frame, text="Send message" if external else "Approve once",
+                   style="Accent.TButton", command=lambda: choose(True)).pack(side="right")
         deny = ttk.Button(row_frame, text="Deny", command=lambda: choose(False))
         deny.pack(side="right", padx=8)
         deny.focus_set()

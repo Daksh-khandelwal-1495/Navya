@@ -31,6 +31,13 @@ from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, PywinautoBackend, register_desktop_tools
+from navya.tools.messaging import (
+    SELF_MESSAGE_TOOL,
+    PywinautoWhatsApp,
+    WhatsAppSelfMessenger,
+    register_messaging_tool,
+    self_messaging_enabled,
+)
 from navya.tools.ocr import register_ocr_tool
 from navya.tools.screenshot import (
     ScreenshotService,
@@ -101,10 +108,19 @@ def build_controller(
     register_folder_opener(registry, files)
     register_screenshot_tool(registry, ScreenshotService(settings.data_dir / "screenshots"))
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
+    allowed_external: frozenset[str] = frozenset()
+    if self_messaging_enabled():
+        register_messaging_tool(
+            registry,
+            WhatsAppSelfMessenger(
+                PywinautoWhatsApp(), os.environ.get("NAVYA_WHATSAPP_SELF_NAME", "")
+            ),
+        )
+        allowed_external = frozenset({SELF_MESSAGE_TOOL})
     return TaskController(
         settings,
         registry,
-        PolicyEngine(),
+        PolicyEngine(allowed_external=allowed_external),
         AuditLogger(settings.data_dir / "audit.jsonl"),
         approver=approver,
         observer=observer or (lambda message: console.print(message, markup=False)),
@@ -137,6 +153,9 @@ def cli_approver(request: ApprovalRequest) -> bool:
     console.print(f"Approval needed: {request.operation}", markup=False)
     console.print(f"  Target: {request.target}", markup=False)
     console.print(f"  Effect: {request.consequence}", markup=False)
+    if "external_side_effect" in request.consequence:
+        console.print("  This SENDS something outside your computer.", markup=False, style="bold red")
+        return typer.prompt("Type SEND to send it, anything else to cancel", default="").strip() == "SEND"
     return typer.confirm("Approve this single action?", default=False)
 
 
@@ -167,7 +186,7 @@ def make_planner(kind: str) -> Planner:
     max_steps = controller.settings.max_steps
     infos = tool_infos(controller.registry)
     if kind == "rules":
-        return RulePlanner()
+        return RulePlanner(allow_self_message=self_messaging_enabled())
     if kind == "mock":
         return MockPlanner()
     if kind == "ollama":

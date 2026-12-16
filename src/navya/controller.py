@@ -28,6 +28,7 @@ from navya.schemas import (
 )
 
 Approver = Callable[[ApprovalRequest], bool]
+Observer = Callable[[str], None]
 
 
 _PUNCTUATION = "\"'()<>[]{},.;:!?"
@@ -46,8 +47,9 @@ def named_in_goal(value: str, goal: str) -> bool:
 class CancellationToken:
     """Cooperative cancel/pause signal checked at every action boundary."""
 
-    def __init__(self, stop_file: Path | None = None) -> None:
+    def __init__(self, stop_file: Path | None = None, pause_file: Path | None = None) -> None:
         self.stop_file = stop_file
+        self.pause_file = pause_file
         self._cancel = Event()
         self._running = Event()
         self._running.set()
@@ -80,12 +82,19 @@ class CancellationToken:
     def paused(self) -> bool:
         """Whether the task is currently asked to hold."""
 
+        if self.pause_file is not None and self.pause_file.exists():
+            return True
         return not self._running.is_set()
 
     def wait_while_paused(self, timeout: float) -> bool:
         """Block until resumed or cancelled; False if the timeout elapsed."""
 
-        return self._running.wait(timeout)
+        deadline = time.monotonic() + timeout
+        while self.paused and not self.cancelled:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
 
 class TaskStateMachine:
@@ -143,7 +152,9 @@ class TaskController:
         audit: AuditLogger,
         approver: Approver | None = None,
         approvals: ApprovalManager | None = None,
+        observer: Observer | None = None,
     ) -> None:
+        self.observer = observer
         self.settings = settings
         self.registry = registry
         self.policy = policy
@@ -193,6 +204,8 @@ class TaskController:
             halt = self._check_control(token, machine)
             if halt is not None:
                 return stop(call, TaskState.CANCELLED, halt, "cancelled", "cancelled", error=False)
+
+            self._notify(f"-> {call.name}")
 
             try:
                 definition = self.registry.get(call.name)
@@ -338,13 +351,19 @@ class TaskController:
             return "Task cancelled before action execution."
         if token.paused:
             machine.transition(TaskState.PAUSED)
+            self._notify("Paused before the next step. Run `navya resume` or `navya stop`.")
             resumed = token.wait_while_paused(self.settings.pause_timeout_seconds)
             if token.cancelled:
                 return "Task cancelled while paused."
             if not resumed:
                 return "Task cancelled: pause timed out."
             machine.transition(TaskState.RUNNING)
+            self._notify("Resumed.")
         return None
+
+    def _notify(self, message: str) -> None:
+        if self.observer is not None:
+            self.observer(message)
 
     def _execute(
         self,

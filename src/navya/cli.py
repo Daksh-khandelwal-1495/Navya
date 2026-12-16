@@ -17,7 +17,7 @@ from rich.console import Console
 
 from navya.agent import Agent, Model
 from navya.approvals import ApprovalRequest
-from navya.audit import AuditLogger, scrub, verify_chain
+from navya.audit import AuditLogger, redact, scrub, verify_chain
 from navya.config import Settings
 from navya.controller import Approver, CancellationToken, TaskController
 from navya.history import TaskHistory
@@ -86,6 +86,7 @@ def build_controller(
         PolicyEngine(),
         AuditLogger(settings.data_dir / "audit.jsonl"),
         approver=approver,
+        observer=lambda message: console.print(message, markup=False),
     )
 
 
@@ -174,6 +175,20 @@ KEEP_OPTION = typer.Option(
 )
 
 
+def pause_file(settings: Settings) -> Path:
+    return settings.data_dir / "PAUSE"
+
+
+def show_plan(plan: TaskPlan) -> None:
+    """Print every planned step, with secrets hidden, before anything runs."""
+
+    count = len(plan.steps)
+    console.print(f"Plan ({count} step{'' if count == 1 else 's'}):", markup=False)
+    for number, step in enumerate(plan.steps, start=1):
+        detail = f" {json.dumps(redact(step.arguments))}" if step.arguments else ""
+        console.print(f"  {number}. {step.name}{detail}", markup=False, soft_wrap=True)
+
+
 def stop_file(settings: Settings) -> Path:
     return settings.data_dir / "STOP"
 
@@ -184,7 +199,9 @@ def stop_controls(settings: Settings) -> Iterator[CancellationToken]:
 
     path = stop_file(settings)
     path.unlink(missing_ok=True)  # a stale request must not block a new task
-    token = CancellationToken(stop_file=path)
+    held = pause_file(settings)
+    held.unlink(missing_ok=True)
+    token = CancellationToken(stop_file=path, pause_file=held)
 
     def interrupt(_signum: int, _frame: object) -> None:
         if token.cancelled:
@@ -200,6 +217,7 @@ def stop_controls(settings: Settings) -> Iterator[CancellationToken]:
 
 
 def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = False) -> None:
+    show_plan(plan)
     if live:
         confirm_live()
     controller = build_controller(live=live, approver=cli_approver if live else None)
@@ -464,3 +482,21 @@ def doctor() -> None:
         f"model {os.environ.get('NAVYA_CLOUD_MODEL') or 'not set'}",
         markup=False,
     )
+
+
+@app.command()
+def pause() -> None:
+    """Hold the task running from this folder before its next step."""
+
+    path = pause_file(Settings.default())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("pause", encoding="utf-8")
+    console.print("Pause requested. Run `navya resume` to continue.", markup=False)
+
+
+@app.command()
+def resume() -> None:
+    """Continue a paused task."""
+
+    pause_file(Settings.default()).unlink(missing_ok=True)
+    console.print("Resume requested.", markup=False)

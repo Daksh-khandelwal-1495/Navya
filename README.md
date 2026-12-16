@@ -89,6 +89,8 @@ navya agent "..." --model cloud
 ## Safety controls
 
 - `navya stop` (from another terminal in the same folder) or Ctrl+C cancels the running task.
+- `navya pause` and `navya resume` hold and continue it between steps (a pause over 5 minutes cancels).
+- `run` and `call` print the full plan before anything happens; each step is announced as it starts.
 - `navya log --verify` checks the audit log's hash chain.
 - The browser refuses private, loopback and link-local addresses, including on redirects.
 

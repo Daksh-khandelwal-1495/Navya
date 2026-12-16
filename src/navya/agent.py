@@ -393,6 +393,27 @@ class Agent:
         if skill.name.split("+")[0] == "files":
             look("workspace.list_files", {})
 
+        def unmet() -> list[Any]:
+            done = {r.tool_name for r in results if r.success or r.skipped}
+            return [r for r in needed if not (r.tools & done)]
+
+        def remind(text: str) -> None:
+            nonlocal reminders
+            reminders += 1
+            observations.append({
+                "step": len(calls), "by": "harness", "tool": "progress check",
+                "status": "not done yet", "result": text,
+            })
+
+        def finish(answer: str) -> AgentOutcome:
+            missing = unmet()
+            note = (
+                "Not done: " + missing[0].reminder.split(";")[0].split(",")[0]
+                .replace("The request asks you to", "the request asked to")
+                if missing else None
+            )
+            return outcome(TaskState.COMPLETED, answer=answer, error=note)
+
         ran: set[str] = set()
         answer_only = False
         for number in range(self.max_turns):
@@ -422,23 +443,22 @@ class Agent:
                 if key not in ran or self._repeatable(c.name)
             ]
             if new_calls and (answer_only or not fresh):
+                missing = unmet()
+                if missing and reminders < 2 and not answer_only:
+                    remind(missing[0].reminder + " You already ran that step; do what is missing.")
+                    continue
                 if turn.answer.strip():
-                    return outcome(TaskState.COMPLETED, answer=turn.answer)
+                    return finish(turn.answer)
                 answer_only = True  # it is going in circles: next turn must answer
                 continue
             new_calls = fresh
             ran.update(keys)
             if not new_calls:
-                done = {r.tool_name for r in results if r.success or r.skipped}
-                missing = [r for r in needed if not (r.tools & done)]
+                missing = unmet()
                 if missing and reminders < 2 and not answer_only:
-                    reminders += 1
-                    observations.append({
-                        "step": len(calls), "by": "harness", "tool": "progress check",
-                        "status": "not done yet", "result": missing[0].reminder,
-                    })
+                    remind(missing[0].reminder)
                     continue
-                return outcome(TaskState.COMPLETED, answer=turn.answer)
+                return finish(turn.answer)
             if len(calls) + len(new_calls) > self.controller.settings.max_steps:
                 answer_only = True  # out of steps: answer from what has been observed
                 continue

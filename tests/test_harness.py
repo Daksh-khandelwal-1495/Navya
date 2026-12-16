@@ -290,3 +290,26 @@ def test_done_gate_gives_up_after_two_reminders(tmp_path: Path) -> None:
     outcome = agent(tmp_path, model)[0].run("Save the word hello in a file named h.txt")
     assert outcome.answer == "I saved it"
     assert len(model.calls) == 3
+
+
+def test_repeating_a_step_with_work_missing_gets_a_reminder(tmp_path: Path) -> None:
+    read = step("browser.read_page", url="https://docs.example.org/")
+    model = Recorder(
+        turn(read),
+        turn(read),
+        turn(step("workspace.create_text_file", relative_path="title.txt", content="Example Docs Home")),
+        turn(answer="Saved."),
+    )
+    runner, env = agent(tmp_path, model)
+    outcome = runner.run("Read the title of https://docs.example.org/ and save it in a file named title.txt")
+    assert (env.workspace / "title.txt").exists()
+    assert outcome.answer == "Saved." and outcome.error is None
+
+
+def test_unmet_request_is_flagged_next_to_the_answer(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="It has been saved in title.txt"))
+    outcome = agent(tmp_path, model)[0].run(
+        "Read the title of https://docs.example.org/ and save it in a file named title.txt"
+    )
+    assert outcome.state.value == "completed"
+    assert "not done" in (outcome.error or "").lower()

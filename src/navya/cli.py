@@ -495,7 +495,8 @@ def agent(
     elif outcome.answer:
         console.print(f"Model's answer (unverified): {scrub(outcome.answer)}", markup=False)
     if outcome.error:
-        console.print(f"Stopped: {scrub(outcome.error)}", markup=False)
+        label = "Warning" if outcome.state.value == "completed" else "Stopped"
+        console.print(f"{label}: {scrub(outcome.error)}", markup=False)
     if outcome.state.value != "completed":
         raise typer.Exit(code=1)
 

@@ -142,8 +142,13 @@ class PywinautoWhatsApp:
         time.sleep(0.4)
 
     def search(self, text: str) -> None:
-        box = self._page().child_window(title="Search or start a new chat", control_type="Edit")
-        box = box.wrapper_object()
+        # The search box loses its label once it holds text. It is then the unlabelled
+        # box furthest left; the message box ("Type a message to ...") is never used here.
+        boxes = [i for i in self._items() if str(i.element_info.control_type) == "Edit"
+                 and str(i.element_info.name or "") in {"", "Search or start a new chat"}]
+        if not boxes:
+            raise MessagingError("Could not find WhatsApp's search box.")
+        box = min(boxes, key=lambda i: i.rectangle().left)
         box.click_input()
         box.type_keys("^a{BACKSPACE}")
         box.type_keys(escape_keys(text), with_spaces=True)

@@ -23,7 +23,7 @@ A Windows-first, local-first desktop agent inspired by modern computer-use assis
 - Human approval for destructive, external, financial, or identity-sensitive actions.
 - Action log, task state, emergency stop.
 
-Voice, continuous streaming video, visual overlays, arbitrary application coverage, and unattended long-running autonomy are explicitly out of MVP scope.
+The original MVP left out voice; basic push-to-talk input has since been added. Continuous streaming video, visual overlays, arbitrary application coverage, and unattended long-running autonomy are explicitly out of MVP scope.
 
 ## Quick start
 

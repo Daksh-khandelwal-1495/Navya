@@ -50,3 +50,13 @@ On uncertain state, policy violation, repeated failure, unexpected foreground wi
 - preserve sanitized logs;
 - report what completed and what did not;
 - ask the user how to proceed.
+
+## Residual risks (accepted, not yet solved)
+
+- A tool that times out or is cancelled keeps running in its thread until it returns.
+- Browser address checks happen before the request; DNS rebinding between check and fetch is possible.
+- The audit hash chain detects edits and removals, not truncation of the newest lines or a full rewrite.
+- Secret scrubbing is pattern-based and will miss unlabelled secrets.
+- Data is stored under the current folder, unencrypted, readable by anything running as the same user.
+- Prompt injection can still make a model give a wrong answer or propose a bad step; approvals are the control, so read them.
+- The desktop foreground window is checked just before input; it can change in between.

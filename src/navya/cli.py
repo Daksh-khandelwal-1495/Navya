@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import signal
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,8 +15,9 @@ import typer
 from pydantic import BaseModel
 from rich.console import Console
 
+from navya.agent import Agent, Model
 from navya.approvals import ApprovalRequest
-from navya.audit import AuditLogger, verify_chain
+from navya.audit import AuditLogger, scrub, verify_chain
 from navya.config import Settings
 from navya.controller import Approver, CancellationToken, TaskController
 from navya.history import TaskHistory
@@ -202,16 +204,10 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
         confirm_live()
     controller = build_controller(live=live, approver=cli_approver if live else None)
     shots_dir = controller.settings.data_dir / "screenshots"
-    before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
+    before = _screenshots(shots_dir)
     with stop_controls(controller.settings) as token:
         result: TaskResult = controller.run(plan, token)
-    created = sorted((set(shots_dir.glob("*.png")) if shots_dir.exists() else set()) - before)
-    if created and not keep_screenshots:
-        removed = cleanup_screenshots(created)
-        console.print(
-            f"Screenshots deleted after task: {removed} (use --keep-screenshots to keep).",
-            markup=False,
-        )
+    _finish_screenshots(shots_dir, before, keep_screenshots)
     settings = controller.settings
     TaskHistory(
         settings.data_dir / "history.db", settings.history_retention_days
@@ -220,6 +216,20 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
     console.print_json(result.model_dump_json(indent=2))
     if result.state.value != "completed":
         raise typer.Exit(code=1)
+
+
+def _finish_screenshots(shots_dir: Path, before: set[Path], keep: bool) -> None:
+    created = sorted(_screenshots(shots_dir) - before)
+    if created and not keep:
+        removed = cleanup_screenshots(created)
+        console.print(
+            f"Screenshots deleted after task: {removed} (use --keep-screenshots to keep).",
+            markup=False,
+        )
+
+
+def _screenshots(shots_dir: Path) -> set[Path]:
+    return set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
 
 
 @app.command()
@@ -348,3 +358,95 @@ def stop() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("stop", encoding="utf-8")
     console.print("Stop requested.", markup=False)
+
+
+def make_model(kind: str, infos: list[ToolInfo]) -> Model:
+    """Build the language model that drives the agent loop."""
+
+    if kind == "ollama":
+        return OllamaPlanner.from_env(infos)
+    if kind == "cloud":
+        model = CloudPlanner.from_env(infos, share_results=True)
+        console.print(
+            "CLOUD AGENT: your task, the tool list and tool results (file and page text) "
+            "will be sent to a remote model. Screenshot images are never sent.",
+            markup=False,
+            style="bold yellow",
+        )
+        return model
+    raise typer.BadParameter("Model must be ollama or cloud.")
+
+
+@app.command()
+def agent(
+    goal: Annotated[str, typer.Argument(help="The task for the AI agent.")],
+    model: Annotated[str, typer.Option("--model", help="ollama (local) or cloud.")] = "ollama",
+    live: Annotated[bool, LIVE_OPTION] = False,
+    keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
+) -> None:
+    """Let a language model work step by step; policy and approvals still apply."""
+
+    if not goal.strip():
+        raise typer.BadParameter("A task goal cannot be empty.")
+    infos = tool_infos(build_controller().registry)
+    try:
+        engine = make_model(model, infos)
+    except PlanningError as exc:
+        console.print(f"Agent unavailable: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    if live:
+        confirm_live()
+    controller = build_controller(live=live, approver=cli_approver if live else None)
+    settings = controller.settings
+    shots_dir = settings.data_dir / "screenshots"
+    before = _screenshots(shots_dir)
+    with stop_controls(settings) as token:
+        outcome = Agent(engine, controller, infos).run(goal.strip(), token)
+    _finish_screenshots(shots_dir, before, keep_screenshots)
+    TaskHistory(settings.data_dir / "history.db", settings.history_retention_days).record(
+        outcome.plan, outcome.as_result()
+    )
+    console.print(f"Navya agent: {mode_banner(live)} - {outcome.state.value}", markup=False)
+    for item in outcome.results:
+        status_word = "skipped" if item.skipped else "ok" if item.success else "failed"
+        console.print(f"  {item.tool_name}: {status_word} - {item.message}", markup=False)
+    if outcome.answer:
+        console.print(f"Answer: {scrub(outcome.answer)}", markup=False)
+    if outcome.error:
+        console.print(f"Stopped: {scrub(outcome.error)}", markup=False)
+    if outcome.state.value != "completed":
+        raise typer.Exit(code=1)
+
+
+def ollama_models() -> list[str] | None:
+    """Names of locally available Ollama models, or None if no server answers."""
+
+    import httpx
+
+    try:
+        reply = httpx.get("http://localhost:11434/api/tags", timeout=2.0, trust_env=False)
+        reply.raise_for_status()
+        return [str(m["name"]) for m in reply.json().get("models", [])]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+
+
+@app.command()
+def doctor() -> None:
+    """Show which sources of intelligence are available right now."""
+
+    console.print("rules planner: ready (fixed phrase matching, no AI)", markup=False)
+    models = ollama_models()
+    chosen = os.environ.get("NAVYA_OLLAMA_MODEL")
+    if models is None:
+        console.print("local LLM (Ollama): not reachable on localhost:11434", markup=False)
+    else:
+        console.print(f"local LLM (Ollama): running; models: {', '.join(models) or 'none'}", markup=False)
+        console.print(f"NAVYA_OLLAMA_MODEL: {chosen or 'not set'}", markup=False)
+    enabled = os.environ.get("NAVYA_CLOUD_ENABLED") == "1"
+    key = "set" if os.environ.get("NAVYA_CLOUD_API_KEY") else "not set"
+    console.print(
+        f"cloud LLM: {'enabled' if enabled else 'disabled'}; API key {key}; "
+        f"model {os.environ.get('NAVYA_CLOUD_MODEL') or 'not set'}",
+        markup=False,
+    )

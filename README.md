@@ -68,6 +68,29 @@ navya history                      # task metadata (30-day retention by default)
 
 Model output must be strict JSON naming registered tools only. It cannot add tools, change risk levels or bypass policy.
 
+## Where the intelligence comes from
+
+By default there is **no AI**: the `rules` planner matches fixed phrases. A language model is used only if you configure one (`navya doctor` shows what is available).
+
+```powershell
+$env:NAVYA_OLLAMA_MODEL = "<a model you have pulled>"    # local, nothing leaves the machine
+navya agent "Read notes.md in my workspace and summarise it"
+
+$env:NAVYA_CLOUD_ENABLED = "1"                           # cloud (Anthropic Messages API)
+$env:NAVYA_CLOUD_MODEL = "<model id>"
+$env:NAVYA_CLOUD_API_KEY = "<key>"
+$env:NAVYA_CLOUD_SHARE_RESULTS = "1"                     # agent only: sends file and page text
+navya agent "..." --model cloud
+```
+
+`run` plans once. `agent` loops: the model sees each result, chooses the next step and writes an answer. Both pass through the same policy, approval and audit gates.
+
+## Safety controls
+
+- `navya stop` (from another terminal in the same folder) or Ctrl+C cancels the running task.
+- `navya log --verify` checks the audit log's hash chain.
+- The browser refuses private, loopback and link-local addresses, including on redirects.
+
 ## Tools
 
 `system.time`, `workspace.list_files|read_text_file|create_text_file` (a single workspace folder, `.txt`/`.md` only, no overwrite or delete), `screen.capture`, `screen.foreground_window`, `browser.read_page` (read-only, URL must appear in your request), `desktop.open_app|inspect_window|click|type_text` (allowlisted apps: Notepad, Calculator; live mode and approval required; refuses elevated sessions, credential fields and unexpected foreground windows), `policy.blocked_action` (refusals).
@@ -77,7 +100,9 @@ Model output must be strict JSON naming registered tools only. It cannot add too
 - Voice and a graphical UI are out of MVP scope (later phases).
 - Desktop control uses UI Automation control names only; no coordinate clicks or OCR.
 - The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
-- The Ollama and cloud adapters are tested against fake transports; try them against a real model before relying on them.
+- The Ollama and cloud adapters are tested with stand-in replies, never yet with a real model.
+- No vision: the model never sees screenshot images. No voice or graphical UI.
+- Desktop click and type have only been tested with a fake backend.
 
 ## Documentation
 

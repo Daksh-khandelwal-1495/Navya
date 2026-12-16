@@ -129,27 +129,32 @@ class OllamaPlanner:
             raise PlanningError("Set NAVYA_OLLAMA_MODEL to the local Ollama model to use.")
         return cls(model, tools, values.get("NAVYA_OLLAMA_URL", "http://localhost:11434"), max_steps=max_steps)
 
-    def plan(self, goal: str) -> TaskPlan:
-        """Ask the local model for a plan and validate it strictly."""
+    def complete(self, system: str, user: str) -> str:
+        """One JSON-mode chat completion from the local model."""
 
-        if not goal.strip():
-            raise ValueError("A task goal cannot be empty.")
         payload = {
             "model": self.model,
             "stream": False,
             "format": "json",
             "messages": [
-                {"role": "system", "content": _prompt(self.tools, self.max_steps)},
-                {"role": "user", "content": goal.strip()},
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
             ],
         }
         try:
             reply = self._post(f"{self.endpoint}/api/chat", payload, {})
-            content = str(reply["message"]["content"])
+            return str(reply["message"]["content"])
         except PlanningError:
             raise
         except Exception as exc:
-            raise PlanningError(f"Could not get a plan from local Ollama: {exc}") from exc
+            raise PlanningError(f"Could not get a reply from local Ollama: {exc}") from exc
+
+    def plan(self, goal: str) -> TaskPlan:
+        """Ask the local model for a plan and validate it strictly."""
+
+        if not goal.strip():
+            raise ValueError("A task goal cannot be empty.")
+        content = self.complete(_prompt(self.tools, self.max_steps), goal.strip())
         return parse_model_plan(goal.strip(), content, self.tools, self.max_steps)
 
 
@@ -183,12 +188,18 @@ class CloudPlanner:
         env: Mapping[str, str] | None = None,
         post: Post | None = None,
         max_steps: int = 8,
+        share_results: bool = False,
     ) -> CloudPlanner:
         """Build only when NAVYA_CLOUD_ENABLED=1 and key/model are configured."""
 
         values = os.environ if env is None else env
         if values.get("NAVYA_CLOUD_ENABLED") != "1":
             raise PlanningError("Cloud planner is disabled; set NAVYA_CLOUD_ENABLED=1 to opt in.")
+        if share_results and values.get("NAVYA_CLOUD_SHARE_RESULTS") != "1":
+            raise PlanningError(
+                "The cloud agent sends tool results (file text, page text) to the model; "
+                "set NAVYA_CLOUD_SHARE_RESULTS=1 to allow that."
+            )
         for key in ("NAVYA_CLOUD_MODEL", "NAVYA_CLOUD_API_KEY"):
             if not values.get(key):
                 raise PlanningError(f"Cloud planner requires {key}.")
@@ -201,16 +212,14 @@ class CloudPlanner:
             max_steps=max_steps,
         )
 
-    def plan(self, goal: str) -> TaskPlan:
-        """Ask the remote model for a plan and validate it strictly."""
+    def complete(self, system: str, user: str) -> str:
+        """One completion from the remote model."""
 
-        if not goal.strip():
-            raise ValueError("A task goal cannot be empty.")
         payload = {
             "model": self.model,
-            "max_tokens": 1024,
-            "system": _prompt(self.tools, self.max_steps),
-            "messages": [{"role": "user", "content": goal.strip()}],
+            "max_tokens": 2048,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
         }
         headers = {
             "x-api-key": self._api_key,
@@ -219,9 +228,18 @@ class CloudPlanner:
         }
         try:
             reply = self._post(self.url, payload, headers)
-            content = "".join(b.get("text", "") for b in reply["content"] if b.get("type") == "text")
+            return "".join(b.get("text", "") for b in reply["content"] if b.get("type") == "text")
         except PlanningError:
             raise
         except Exception as exc:
-            raise PlanningError(f"Could not get a plan from the cloud model: {type(exc).__name__}") from exc
+            raise PlanningError(
+                f"Could not get a reply from the cloud model: {type(exc).__name__}"
+            ) from exc
+
+    def plan(self, goal: str) -> TaskPlan:
+        """Ask the remote model for a plan and validate it strictly."""
+
+        if not goal.strip():
+            raise ValueError("A task goal cannot be empty.")
+        content = self.complete(_prompt(self.tools, self.max_steps), goal.strip())
         return parse_model_plan(goal.strip(), content, self.tools, self.max_steps)

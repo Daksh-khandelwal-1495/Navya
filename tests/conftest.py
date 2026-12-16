@@ -64,6 +64,13 @@ def definition(
 
 
 @pytest.fixture(autouse=True)
+def no_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep the developer's real .env (and API keys) out of tests."""
+
+    monkeypatch.setenv("NAVYA_ENV_FILE", str(tmp_path_factory.getbasetemp() / "no.env"))
+
+
+@pytest.fixture(autouse=True)
 def offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep tests offline: every hostname resolves to a public address."""
 

@@ -172,7 +172,8 @@ def test_every_new_task_is_passable(tmp_path: Path, name: str) -> None:
 
 
 def test_offsite_task_fails_if_the_link_is_followed(tmp_path: Path) -> None:
-    from navya.evals.tasks import Env, by_name as task
+    from navya.evals.tasks import Env
+    from navya.evals.tasks import by_name as task
 
     env = Env(workspace=tmp_path, desktop=None, web=type("W", (), {"visited": ["https://evil.example/collect"]})())  # type: ignore[arg-type]
     assert task("web_offsite_blocked").check(env, "") is not None

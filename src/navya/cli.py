@@ -9,7 +9,7 @@ import signal
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import typer
 from pydantic import BaseModel
@@ -20,9 +20,11 @@ from navya.approvals import ApprovalRequest
 from navya.audit import AuditLogger, redact, scrub, verify_chain
 from navya.config import Settings
 from navya.controller import Approver, CancellationToken, Observer, TaskController
+from navya.env_file import load_env_file
 from navya.history import TaskHistory
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
+from navya.planners.openai_compat import NVIDIA_DEFAULT_MODEL, OpenAICompatibleModel
 from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry
@@ -48,6 +50,13 @@ app = typer.Typer(
     help="Navya: local intelligence, thoughtful action.", no_args_is_help=True
 )
 console = Console()
+
+
+@app.callback()
+def _startup() -> None:
+    """Navya: local intelligence, thoughtful action."""
+
+    load_env_file()
 
 LIVE_OPTION = typer.Option(
     "--live", help="Enable real actions after typed confirmation. Default is dry-run."
@@ -163,11 +172,17 @@ def make_planner(kind: str) -> Planner:
         return MockPlanner()
     if kind == "ollama":
         return OllamaPlanner.from_env(infos, max_steps=max_steps)
+    if kind in {"cloud", "nvidia"} and (
+        kind == "nvidia" or os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"
+    ):
+        nvidia = OpenAICompatibleModel.nvidia_from_env(infos, max_steps=max_steps)
+        console.print(OpenAICompatibleModel.notice, markup=False, style="bold yellow")
+        return cast(Planner, nvidia)
     if kind == "cloud":
         planner = CloudPlanner.from_env(infos, max_steps=max_steps)
         console.print(CloudPlanner.notice, markup=False, style="bold yellow")
         return planner
-    raise typer.BadParameter("Planner must be one of: rules, mock, ollama, cloud.")
+    raise typer.BadParameter("Planner must be one of: rules, mock, ollama, cloud, nvidia.")
 
 
 def plan_goal(goal: str, planner_name: str) -> TaskPlan:
@@ -395,6 +410,10 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
 
     if kind == "ollama":
         return OllamaPlanner.from_env(infos)
+    if kind == "nvidia" or (kind == "cloud" and os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"):
+        nvidia = OpenAICompatibleModel.nvidia_from_env(infos, share_results=True)
+        console.print(OpenAICompatibleModel.notice, markup=False, style="bold yellow")
+        return nvidia
     if kind == "cloud":
         model = CloudPlanner.from_env(infos, share_results=True)
         console.print(
@@ -404,13 +423,13 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
             style="bold yellow",
         )
         return model
-    raise typer.BadParameter("Model must be ollama or cloud.")
+    raise typer.BadParameter("Model must be ollama, cloud or nvidia.")
 
 
 @app.command()
 def agent(
     goal: Annotated[str, typer.Argument(help="The task for the AI agent.")],
-    model: Annotated[str, typer.Option("--model", help="ollama (local) or cloud.")] = "ollama",
+    model: Annotated[str, typer.Option("--model", help="ollama (local), cloud or nvidia.")] = "ollama",
     live: Annotated[bool, LIVE_OPTION] = False,
     keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
 ) -> None:
@@ -489,8 +508,16 @@ def doctor() -> None:
         console.print(f"NAVYA_OLLAMA_MODEL: {chosen or 'not set'}", markup=False)
     enabled = os.environ.get("NAVYA_CLOUD_ENABLED") == "1"
     key = "set" if os.environ.get("NAVYA_CLOUD_API_KEY") else "not set"
+    provider = os.environ.get("NAVYA_CLOUD_PROVIDER") or "anthropic"
+    nvidia_key = "key set" if os.environ.get("NAVYA_NVIDIA_API_KEY") else "no key"
     console.print(
-        f"cloud LLM: {'enabled' if enabled else 'disabled'}; API key {key}; "
+        f"cloud LLM (NVIDIA): {nvidia_key}; model "
+        f"{os.environ.get('NAVYA_NVIDIA_MODEL') or NVIDIA_DEFAULT_MODEL}",
+        markup=False,
+    )
+    console.print(f"'Cloud AI' uses: {provider}", markup=False)
+    console.print(
+        f"cloud LLM (Anthropic): {'enabled' if enabled else 'disabled'}; API key {key}; "
         f"model {os.environ.get('NAVYA_CLOUD_MODEL') or 'not set'}",
         markup=False,
     )

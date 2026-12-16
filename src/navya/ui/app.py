@@ -464,6 +464,9 @@ class NavyaApp:
 def main() -> None:
     """Open the window and block until it is closed."""
 
+    from navya.env_file import load_env_file
+
+    load_env_file()
     if sys.platform == "win32":
         import ctypes
 

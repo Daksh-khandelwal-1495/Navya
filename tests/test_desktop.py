@@ -57,12 +57,13 @@ def make_service(backend: FakeBackend | None = None, admin: bool = False):
         backend,
         allowed_apps={"notepad": "notepad.exe", "calculator": "calc.exe"},
         is_admin=lambda: admin,
+        wait_seconds=0,
     )
     return service, backend
 
 
 def test_open_allowlisted_app_launches_executable() -> None:
-    service, backend = make_service()
+    service, backend = make_service(FakeBackend("PowerShell", "powershell.exe"))
     service.open_app("Notepad")
     assert backend.calls == [("launch", "notepad.exe")]
 
@@ -150,7 +151,7 @@ def test_dry_run_never_touches_desktop(tmp_path: Path) -> None:
 
 
 def test_live_open_requires_and_uses_approval(tmp_path: Path) -> None:
-    backend = FakeBackend()
+    backend = FakeBackend("PowerShell", "powershell.exe")
     seen: list[ApprovalRequest] = []
 
     def approver(request: ApprovalRequest) -> bool:

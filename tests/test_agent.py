@@ -231,12 +231,12 @@ def test_agent_takes_small_turns_within_the_remaining_budget(runtime_factory) ->
     assert model.schema["properties"]["steps"]["maxItems"] == 1
 
 
-def test_agent_may_repeat_an_interactive_action(runtime_factory) -> None:
+def test_only_single_clicks_and_typing_may_repeat(runtime_factory) -> None:
     model = Script(turn(steps=[step("1")]), turn(steps=[step("1")]), turn(done=True, answer="a"))
     outcome = make(
         runtime_factory, model, risk=RiskLevel.INTERACTIVE, dry_run=False, approver=lambda _r: True
     ).run("g")
-    assert len(outcome.results) == 2
+    assert len(outcome.results) == 1
 
 
 @pytest.mark.parametrize(

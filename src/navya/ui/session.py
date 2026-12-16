@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from navya import cli
 from navya.agent import Agent
 from navya.audit import redact, scrub
 from navya.controller import Approver, CancellationToken, TaskController
 from navya.history import TaskHistory
-from navya.schemas import TaskPlan, TaskResult, ToolResult
+from navya.observe import describe
+from navya.schemas import TaskPlan, TaskResult
 
 # label -> (kind, model or planner name)
 _MODE_TABLE = {
@@ -21,29 +21,6 @@ _MODE_TABLE = {
 }
 MODES = list(_MODE_TABLE)
 Emit = Callable[[str, str], None]
-
-
-def describe(result: ToolResult) -> str:
-    """Turn a tool result into short readable text."""
-
-    data: dict[str, Any] = result.data
-    if result.skipped:
-        return f"{result.tool_name}: not done (dry run)"
-    if not result.success:
-        return f"{result.tool_name}: {result.message}"
-    if "files" in data:
-        body = ", ".join(data["files"]) or "no files yet"
-        return f"{result.tool_name}: files: {body}"
-    for key in ("content", "text", "utc", "title", "path", "launched", "clicked", "typed_into"):
-        if key in data:
-            value = str(data[key])
-            if key == "title" and "headings" in data:
-                value += "\n  " + "\n  ".join(str(h) for h in data["headings"][:12])
-            return f"{result.tool_name}: {value[:1500]}"
-    if "controls" in data:
-        names = ", ".join(c["name"] for c in data["controls"][:60])
-        return f"{result.tool_name}: {names}"
-    return f"{result.tool_name}: done"
 
 
 class UiSession:

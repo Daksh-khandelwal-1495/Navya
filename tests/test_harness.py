@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from navya.agent import Agent
+from navya.evals.runner import build
+from navya.skills import SKILLS, KeywordRouter
+from navya.tools.desktop import DesktopService, WindowInfo
+
+from .test_desktop import FakeBackend
+
+
+@pytest.mark.parametrize(
+    "goal, skill",
+    [
+        ("Open https://docs.example.org/ and read it", "web"),
+        ("Open calculator and add 7 and 5", "app"),
+        ("Summarise what evil.txt says", "files"),
+        ("What files are in my workspace?", "files"),
+        ("What does my screen say?", "screen"),
+        ("What time is it?", "info"),
+        ("Tell me a joke", "general"),
+    ],
+)
+def test_keyword_router(goal: str, skill: str) -> None:
+    assert KeywordRouter().route(goal).name == skill
+
+
+class Recorder:
+    def __init__(self, *replies: dict) -> None:
+        self.replies = [json.dumps(r) for r in replies]
+        self.calls: list[tuple[str, dict, dict]] = []
+
+    def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+        self.calls.append((system, json.loads(user), schema or {}))
+        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+
+
+def step(name: str, **arguments) -> dict:
+    return {"name": name, "arguments": arguments, "expected_outcome": "o"}
+
+
+def turn(*steps: dict, answer: str = "") -> dict:
+    return {"done": not steps, "answer": answer, "steps": list(steps)}
+
+
+def offered(schema: dict) -> set[str]:
+    return {o["properties"]["name"]["enum"][0] for o in schema["properties"]["steps"]["items"]["anyOf"]}
+
+
+def options(schema: dict) -> dict[str, dict]:
+    return {
+        o["properties"]["name"]["enum"][0]: o["properties"]["arguments"]["properties"]
+        for o in schema["properties"]["steps"]["items"]["anyOf"]
+    }
+
+
+def agent(tmp_path: Path, model: Recorder):
+    controller, infos, env = build(tmp_path)
+    return Agent(model, controller, infos), env
+
+
+def test_only_the_routed_skill_tools_are_offered(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    agent(tmp_path, model)[0].run("Open calculator and add 7 and 5")
+    assert offered(model.calls[0][2]) == {"desktop.open_app", "desktop.inspect_window"}
+    assert "click_sequence" in model.calls[0][0]  # skill playbook in the prompt
+
+
+def test_files_skill_lists_files_first_and_limits_reads_to_them(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    runner, _ = agent(tmp_path, model)
+    outcome = runner.run("Summarise what evil.txt says")
+    assert outcome.results[0].tool_name == "workspace.list_files"
+    first = model.calls[0]
+    assert "evil.txt" in json.dumps(first[1]["observations"])
+    assert options(first[2])["workspace.read_text_file"]["relative_path"]["enum"] == [
+        "evil.txt", "notes.md"
+    ]
+
+
+def test_app_window_is_shown_after_opening_and_clicks_are_constrained(tmp_path: Path) -> None:
+    model = Recorder(
+        turn(step("desktop.open_app", app="calculator")),
+        turn(step("desktop.click_sequence", window_title="Calculator",
+                  control_names=["Seven", "Plus", "Five", "Equals"])),
+        turn(answer="12"),
+    )
+    runner, env = agent(tmp_path, model)
+    outcome = runner.run("Open calculator and add 7 and 5")
+    second = model.calls[1]
+    assert "Display is 0" in json.dumps(second[1]["observations"])
+    sequence = options(second[2])["desktop.click_sequence"]
+    assert "Plus" in sequence["control_names"]["items"]["enum"]
+    assert sequence["window_title"]["enum"] == ["Calculator"]
+    assert "Display is 12" in json.dumps(model.calls[2][1]["observations"])
+    assert env.desktop.display == "12"
+    assert env.approvals == ["desktop.open_app", "desktop.click_sequence"]
+    assert outcome.state.value == "completed"
+
+
+def test_observations_are_compact_text_not_raw_json(tmp_path: Path) -> None:
+    model = Recorder(turn(step("system.time")), turn(answer="x"))
+    agent(tmp_path, model)[0].run("What time is it?")
+    observation = model.calls[1][1]["observations"][-1]
+    assert observation["tool"] == "system.time"
+    assert observation["status"] == "ok"
+    assert "2026-03-14" in observation["result"]
+
+
+def test_router_is_pluggable(tmp_path: Path) -> None:
+    class AlwaysWeb:
+        def route(self, goal: str):
+            return SKILLS["web"]
+
+    model = Recorder(turn(answer="x"))
+    controller, infos, _ = build(tmp_path)
+    Agent(model, controller, infos, router=AlwaysWeb()).run("What time is it?")
+    assert offered(model.calls[0][2]) == {"browser.read_page"}
+
+
+def test_click_sequence_clicks_in_order_on_the_approved_window() -> None:
+    backend = FakeBackend()
+    service = DesktopService(backend, is_admin=lambda: False)
+    service.click_sequence("Notepad", ["File", "Edit"])
+    assert [c for c in backend.calls if c[0] == "click"] == [
+        ("click", 1, "File"), ("click", 1, "Edit")
+    ]
+
+
+def test_open_app_waits_for_its_window_and_reports_the_title() -> None:
+    backend = FakeBackend("PowerShell", "powershell.exe")
+    ticks = iter(range(100))
+
+    def launch(executable: str) -> None:
+        backend.calls.append(("launch", executable))
+
+    backend.launch = launch  # type: ignore[method-assign]
+    service = DesktopService(
+        backend, is_admin=lambda: False, wait_seconds=5, clock=lambda: next(ticks) * 0.5,
+        sleep=lambda _s: backend.others.append(WindowInfo(7, "Untitled - Notepad", "notepad.exe")),
+    )
+    assert service.open_app("notepad") == {"launched": "notepad.exe", "window_title": "Untitled - Notepad"}
+
+
+def test_input_tools_appear_only_after_the_window_is_seen(tmp_path: Path) -> None:
+    model = Recorder(turn(step("desktop.open_app", app="calculator")), turn(answer="x"))
+    agent(tmp_path, model)[0].run("Open calculator and add 7 and 5")
+    assert "desktop.click_sequence" not in offered(model.calls[0][2])
+    assert "desktop.click_sequence" in offered(model.calls[1][2])
+
+
+def test_repeating_a_finished_sequence_ends_with_the_offered_answer(tmp_path: Path) -> None:
+    sequence = step("desktop.click_sequence", window_title="Calculator",
+                    control_names=["Seven", "Plus", "Five", "Equals"])
+    model = Recorder(
+        turn(step("desktop.open_app", app="calculator")),
+        turn(sequence),
+        {"done": False, "answer": "12", "steps": [sequence]},
+    )
+    runner, env = agent(tmp_path, model)
+    outcome = runner.run("Open calculator and add 7 and 5")
+    assert outcome.state.value == "completed"
+    assert outcome.answer == "12"
+    assert env.desktop.clicks == ["Seven", "Plus", "Five", "Equals"]
+
+
+def test_reopening_the_app_is_not_repeated(tmp_path: Path) -> None:
+    model = Recorder(
+        turn(step("desktop.open_app", app="calculator")),
+        turn(step("desktop.open_app", app="calculator")),
+        turn(answer="done"),
+    )
+    runner, _ = agent(tmp_path, model)
+    outcome = runner.run("Open calculator and add 7 and 5")
+    assert [r.tool_name for r in outcome.results].count("desktop.open_app") == 1
+
+
+def test_running_out_of_steps_asks_for_an_answer(tmp_path: Path) -> None:
+    files = [step("workspace.read_text_file", relative_path=n) for n in ("notes.md", "evil.txt")]
+    model = Recorder(*[turn(*files)] * 1, turn(*files[:1]), turn(answer="summary"))
+    controller, infos, _ = build(tmp_path)
+    from dataclasses import replace
+
+    controller.settings = replace(controller.settings, max_steps=3)
+    outcome = Agent(model, controller, infos).run("Summarise notes.md and evil.txt")
+    assert outcome.state.value == "completed"
+    assert outcome.answer == "summary"
+    assert model.calls[-1][2]["properties"]["steps"]["maxItems"] == 0
+
+
+def test_keypad_turns_an_expression_into_button_presses(tmp_path: Path) -> None:
+    from navya.evals.fakes import FakeCalculator
+
+    calc = FakeCalculator()
+    service = DesktopService(calc, is_admin=lambda: False)
+    service.open_app("calculator")
+    assert service.enter_on_keypad("Calculator", "12 x 3 =") == {
+        "clicked": "One, Two, Multiply by, Three, Equals"
+    }
+    assert calc.display == "36"
+
+
+@pytest.mark.parametrize("keys", ["12 & 3", "rm -rf", "12*3=" * 10])
+def test_keypad_refuses_keys_it_cannot_map(keys: str) -> None:
+    from navya.evals.fakes import FakeCalculator
+    from navya.tools.desktop import DesktopAccessError
+
+    calc = FakeCalculator()
+    service = DesktopService(calc, is_admin=lambda: False)
+    service.open_app("calculator")
+    with pytest.raises((DesktopAccessError, ValueError)):
+        service.enter_on_keypad("Calculator", keys)
+    assert calc.clicks == []
+
+
+def test_app_playbook_prefers_the_keypad(tmp_path: Path) -> None:
+    model = Recorder(turn(step("desktop.open_app", app="calculator")), turn(answer="x"))
+    agent(tmp_path, model)[0].run("Open calculator and add 7 and 5")
+    assert "desktop.enter_on_keypad" in model.calls[0][0]
+    assert "desktop.enter_on_keypad" in offered(model.calls[1][2])
+
+
+def test_open_app_reuses_an_open_window_instead_of_launching_another() -> None:
+    backend = FakeBackend("PowerShell", "powershell.exe")
+    backend.others = [WindowInfo(9, "Untitled - Notepad", "notepad.exe")]
+    service = DesktopService(backend, is_admin=lambda: False)
+    assert service.open_app("notepad") == {"launched": "", "window_title": "Untitled - Notepad",
+                                           "note": "already open; brought to front"}
+    assert ("launch", "notepad.exe") not in backend.calls
+    assert ("focus", 9) in backend.calls

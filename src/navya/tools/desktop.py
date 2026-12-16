@@ -8,7 +8,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -25,6 +25,13 @@ APP_PROCESSES: dict[str, frozenset[str]] = {
     "calculator": frozenset({"calculatorapp.exe", "applicationframehost.exe", "calc.exe"}),
 }
 _SHARED_HOST = "applicationframehost.exe"  # hosts every UWP app, so title must be exact
+# Keypad characters and the button names Windows apps use for them.
+KEYPAD: dict[str, str] = {
+    **dict(zip("0123456789", ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
+                             "Eight", "Nine"), strict=True)),
+    "+": "Plus", "-": "Minus", "*": "Multiply by", "x": "Multiply by", "×": "Multiply by",
+    "/": "Divide by", "÷": "Divide by", "=": "Equals", ".": "Decimal separator",
+}
 _CREDENTIAL_WORDS = re.compile(r"pass(word|phrase)?|pin\b|secret|token|credential|cvv|ssn", re.IGNORECASE)
 
 
@@ -136,7 +143,13 @@ class PywinautoBackend:
         return controls
 
     def click(self, handle: int, control_name: str) -> None:
-        self._control(handle, control_name).click_input()
+        target = self._control(handle, control_name)
+        try:
+            # UI Automation "invoke" presses the control directly, so it cannot land
+            # on the wrong spot while a window is still moving or restoring.
+            target.invoke()
+        except Exception:  # noqa: BLE001 - controls without the invoke pattern get a real click.
+            target.click_input()
 
     def type_text(self, handle: int, control_name: str, text: str) -> None:
         target = self._control(handle, control_name)
@@ -154,7 +167,11 @@ class DesktopService:
         backend: DesktopBackend,
         allowed_apps: Mapping[str, str] | None = None,
         is_admin: Callable[[], bool] = windows_is_admin,
+        wait_seconds: float = 8.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self.wait_seconds, self._clock, self._sleep = wait_seconds, clock, sleep
         self._backend = backend
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
         self._is_admin = is_admin
@@ -183,8 +200,28 @@ class DesktopService:
         executable = self.allowed_apps.get(app.strip().lower())
         if executable is None:
             raise DesktopAccessError(f"Application is not allowlisted: {app!r}")
+        key = app.strip().lower()
+        existing = [w for w in self._backend.windows() if self._allowed(w, key)]
+        if existing:
+            # A second copy would make every later click ambiguous, so reuse the first.
+            self._backend.focus(existing[0].handle)
+            return {"launched": "", "window_title": existing[0].title,
+                    "note": "already open; brought to front"}
         self._backend.launch(executable)
-        return {"launched": executable}
+        return {"launched": executable, "window_title": self._wait_for_window(key)}
+
+    def _wait_for_window(self, app: str) -> str:
+        """Wait briefly for the app's window so the next step can use it."""
+
+        def find() -> WindowInfo | None:
+            return next((w for w in self._backend.windows() if self._allowed(w, app)), None)
+
+        deadline = self._clock() + self.wait_seconds
+        found = find()
+        while found is None and self._clock() < deadline:
+            self._sleep(0.25)
+            found = find()
+        return found.title if found else ""
 
     def inspect_window(self, title: str) -> list[dict[str, str]]:
         """List accessible controls of an allowlisted app's window."""
@@ -225,6 +262,29 @@ class DesktopService:
         self._backend.click(handle, control_name)
         return {"clicked": control_name}
 
+    def click_sequence(self, window_title: str, control_names: list[str]) -> dict[str, Any]:
+        """Click several named controls in order; stops at the first problem."""
+
+        for done, name in enumerate(control_names):
+            try:
+                self.click(window_title, name)
+            except Exception as exc:
+                raise DesktopAccessError(
+                    f"Stopped after {done} of {len(control_names)} clicks at {name!r}: {exc}"
+                ) from exc
+        return {"clicked": ", ".join(control_names)}
+
+    def enter_on_keypad(self, window_title: str, keys: str) -> dict[str, Any]:
+        """Press keypad buttons for a short expression such as ``12*3=``."""
+
+        compact = "".join(keys.split()).lower()
+        unknown = sorted({ch for ch in compact if ch not in KEYPAD})
+        if unknown or not compact or len(compact) > 20:
+            raise DesktopAccessError(
+                f"Keypad accepts up to 20 of 0-9 + - * x / = . (could not map {unknown})."
+            )
+        return self.click_sequence(window_title, [KEYPAD[ch] for ch in compact])
+
     def type_text(self, window_title: str, control_name: str, text: str) -> dict[str, int | str]:
         """Type into a named control; credential-like fields are refused."""
 
@@ -247,6 +307,16 @@ class InspectWindowArguments(BaseModel):
 
 class ClickArguments(InspectWindowArguments):
     control_name: str = Field(min_length=1, max_length=256)
+
+
+class ClickSequenceArguments(InspectWindowArguments):
+    control_names: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        min_length=1, max_length=20
+    )
+
+
+class KeypadArguments(InspectWindowArguments):
+    keys: str = Field(min_length=1, max_length=40)
 
 
 class TypeTextArguments(ClickArguments):
@@ -289,6 +359,30 @@ def register_desktop_tools(registry: ToolRegistry, service: DesktopService) -> N
             handler=lambda a: service.click(
                 ClickArguments.model_validate(a).window_title,
                 ClickArguments.model_validate(a).control_name,
+            ),
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="desktop.click_sequence",
+            description="Click several named controls, in order, in the foreground allowlisted window.",
+            input_model=ClickSequenceArguments,
+            risk=RiskLevel.INTERACTIVE,
+            handler=lambda a: service.click_sequence(
+                ClickSequenceArguments.model_validate(a).window_title,
+                ClickSequenceArguments.model_validate(a).control_names,
+            ),
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="desktop.enter_on_keypad",
+            description="Press keypad buttons for a short expression like 12*3= in an app window.",
+            input_model=KeypadArguments,
+            risk=RiskLevel.INTERACTIVE,
+            handler=lambda a: service.enter_on_keypad(
+                KeypadArguments.model_validate(a).window_title,
+                KeypadArguments.model_validate(a).keys,
             ),
         )
     )

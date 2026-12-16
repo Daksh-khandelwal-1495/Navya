@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,6 +24,21 @@ MODES = list(_MODE_TABLE)
 Emit = Callable[[str, str], None]
 
 
+def default_mode() -> str:
+    """Start on the strongest brain that is configured."""
+
+    nvidia = (
+        os.environ.get("NAVYA_CLOUD_ENABLED") == "1"
+        and os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"
+        and bool(os.environ.get("NAVYA_NVIDIA_API_KEY"))
+    )
+    if nvidia:
+        return "Cloud AI agent"
+    if os.environ.get("NAVYA_OLLAMA_MODEL"):
+        return "Local AI agent"
+    return MODES[0]
+
+
 class UiSession:
     """Runs one task at a time and reports through ``emit(text, kind)``."""
 
@@ -31,6 +47,12 @@ class UiSession:
         self.approve = approve
         self.base_dir = base_dir
         self._token: CancellationToken | None = None
+        self.history: list[dict[str, str]] = []
+        self.last_answer = ""
+
+    def new_conversation(self) -> None:
+        self.history.clear()
+        self.emit("New conversation: earlier messages are forgotten.", "info")
 
     def pause(self) -> None:
         if self._token:
@@ -94,8 +116,9 @@ class UiSession:
             model = cli.make_model(name, infos)
             if name == "cloud":
                 self.emit("Your task and tool results are sent to a remote model.", "warning")
-            outcome = Agent(model, controller, infos).run(goal, self._token)
+            outcome = Agent(model, controller, infos).run(goal, self._token, history=self.history)
             plan, result, answer = outcome.plan, outcome.as_result(), outcome.answer
+            self.history = [*self.history, {"request": goal, "answer": answer or (outcome.error or "")}][-5:]
         cli._finish_screenshots(shots, before, keep=False)
         TaskHistory(settings.data_dir / "history.db", settings.history_retention_days).record(
             plan, result
@@ -103,8 +126,10 @@ class UiSession:
         for item in result.results:
             kind = "skipped" if item.skipped else "result" if item.success else "error"
             self.emit(describe(item), kind)
+        self.last_answer = ""
         if answer and not any(r.skipped for r in result.results):
-            self.emit(f"Model's answer (unverified): {scrub(answer)}", "answer")
+            self.last_answer = scrub(answer)
+            self.emit(f"Model's answer (unverified): {self.last_answer}", "answer")
         if result.error:
             self.emit(result.error, "error")
         return result.state.value

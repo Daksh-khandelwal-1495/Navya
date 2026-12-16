@@ -96,6 +96,21 @@ navya agent "..." --model cloud
 
 `run` plans once. `agent` loops: the model sees each result, chooses the next step and writes an answer. Both pass through the same policy, approval and audit gates.
 
+## Assistant features
+
+- **Brains:** `Cloud AI` uses NVIDIA Nemotron when `NAVYA_NVIDIA_API_KEY` is set in `.env` (see `.env.example`); `Local AI` uses Ollama; `Simple` needs no AI. The window starts on the strongest one configured.
+- **Summon:** press **Ctrl+Alt+N** anywhere to bring Navya forward and start listening (change with `NAVYA_HOTKEY`). Windows reports only that key combination to Navya.
+- **Voice:** **Speak** dictates a request (offline Windows recogniser); **Speak replies** reads answers aloud (offline Windows voice).
+- **Follow-ups:** the agent remembers the last five exchanges, so "now save that to time.txt" works. **New conversation** forgets them. In a terminal: `navya chat --live --speak`.
+- **WhatsApp, your own chat only:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared. Sending to anyone else is refused.
+
+### Eval results
+
+| Model | Tasks passed |
+|---|---|
+| `qwen2.5:3b` (local, GTX 1650) | 50/54 over two runs of 27; fails the multi-app "do X then save it" tasks |
+| `nemotron-3-ultra-550b-a55b` (NVIDIA, free API) | 27/27, plus 5/5 on the WhatsApp and multi-app tasks |
+
 ## How the agent harness works
 
 The model only proposes; the harness decides what it sees and what it may do.

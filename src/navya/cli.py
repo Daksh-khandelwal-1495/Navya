@@ -22,6 +22,7 @@ from navya.config import Settings
 from navya.controller import Approver, CancellationToken, Observer, TaskController
 from navya.env_file import load_env_file
 from navya.history import TaskHistory
+from navya.observe import describe
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
 from navya.planners.openai_compat import NVIDIA_DEFAULT_MODEL, OpenAICompatibleModel
@@ -424,9 +425,19 @@ def stop() -> None:
     console.print("Stop requested.", markup=False)
 
 
+def best_model_kind() -> str:
+    """nvidia when configured, otherwise the local model."""
+
+    from navya.ui.session import default_mode
+
+    return "nvidia" if default_mode() == "Cloud AI agent" else "ollama"
+
+
 def make_model(kind: str, infos: list[ToolInfo]) -> Model:
     """Build the language model that drives the agent loop."""
 
+    if kind == "auto":
+        kind = best_model_kind()
     if kind == "ollama":
         return OllamaPlanner.from_env(infos)
     if kind == "nvidia" or (kind == "cloud" and os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"):
@@ -630,3 +641,50 @@ def eval_command(
     path = Settings.default().data_dir / "evals" / f"{stamp}{'-' + label if label else ''}.json"
     save(reports, path, label)
     console.print(f"Passed {passed}/{len(reports)}. Report: {path}", markup=False, soft_wrap=True)
+
+
+@app.command()
+def chat(
+    model: Annotated[str, typer.Option("--model", help="auto, nvidia, cloud or ollama.")] = "auto",
+    live: Annotated[bool, LIVE_OPTION] = False,
+    voice: Annotated[bool, typer.Option("--speak", help="Read answers aloud.")] = False,
+) -> None:
+    """Talk to Navya; it remembers the conversation for follow-ups. Type exit to stop."""
+
+    from navya.speech import speak
+
+    infos = [t for t in tool_infos(build_controller().registry) if t.name != "system.echo"]
+    try:
+        engine = make_model(model, infos)
+    except PlanningError as exc:
+        console.print(f"Agent unavailable: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    if live:
+        confirm_live()
+    controller = build_controller(live=live, approver=cli_approver if live else None)
+    console.print(f"Navya chat ({mode_banner(live)}). Type exit to stop.", markup=False)
+    history: list[dict[str, str]] = []
+    for _ in range(1_000):
+        try:
+            text = typer.prompt("You", default="", show_default=False).strip()
+        except (typer.Abort, EOFError):
+            break
+        if text.lower() in {"exit", "quit", "bye"}:
+            break
+        if not text:
+            continue
+        with stop_controls(controller.settings) as token:
+            outcome = Agent(engine, controller, infos).run(text, token, history=history)
+        for item in outcome.results:
+            mark = "-" if item.skipped else "ok" if item.success else "x"
+            console.print(f"  [{mark}] {describe(item)}", markup=False, soft_wrap=True)
+        reply = scrub(outcome.answer) if outcome.answer else ""
+        if any(r.skipped for r in outcome.results):
+            reply = "That needs real actions; run chat with --live to do it."
+        if reply:
+            console.print(f"Navya: {reply}", markup=False, soft_wrap=True)
+        if outcome.error:
+            console.print(f"  ({scrub(outcome.error)})", markup=False, soft_wrap=True)
+        if voice and reply:
+            speak(reply)
+        history = [*history, {"request": text, "answer": reply or (outcome.error or "")}][-5:]

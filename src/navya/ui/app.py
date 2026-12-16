@@ -17,7 +17,8 @@ from typing import Any, cast
 from navya.approvals import ApprovalRequest
 from navya.config import Settings
 from navya.history import TaskHistory
-from navya.ui.session import MODES, UiSession
+from navya.speech import speak
+from navya.ui.session import MODES, UiSession, default_mode
 from navya.voice import listen_once
 
 BG, SURFACE, CARD, TEXT, MUTED = "#1c1c1c", "#232323", "#2b2b2b", "#f3f3f3", "#9d9d9d"
@@ -29,6 +30,7 @@ EXAMPLES = (
     ("Web page", "Read https://docs.python.org/3/ and tell me the page title"),
     ("Calculator", "Use the calculator to multiply 12 by 3 and tell me the result"),
     ("Screen", "What does my screen say?"),
+    ("WhatsApp (to me)", 'Send "hi, how are you?" to myself on WhatsApp'),
 )
 STATE_ICON = {"completed": "✓", "failed": "✕", "cancelled": "■", "needs_user_input": "…"}
 MARKS = {"step": "  ○ ", "result": "  ✓ ", "skipped": "  – ", "error": "  ✕ ", "warning": "  ! "}
@@ -38,15 +40,22 @@ def default_ai_status() -> str:
     """A one-line summary of whether the local model is usable."""
 
     from navya.cli import ollama_models
+    from navya.planners.openai_compat import NVIDIA_DEFAULT_MODEL
 
+    parts = []
+    if default_mode() == "Cloud AI agent":
+        name = os.environ.get("NAVYA_NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL
+        parts.append(f"Cloud AI: {name.split('/')[-1]}")
     model = os.environ.get("NAVYA_OLLAMA_MODEL")
     models = ollama_models()
     if models is None:
-        return "Local AI: Ollama not running"
-    if not model:
-        return "Local AI: no model chosen"
-    ready = any(m == model or m.startswith(model + ":") for m in models)
-    return f"Local AI: {model} {'ready' if ready else 'not downloaded'}"
+        parts.append("Local AI: Ollama not running")
+    elif not model:
+        parts.append("Local AI: no model chosen")
+    else:
+        ready = any(m == model or m.startswith(model + ":") for m in models)
+        parts.append(f"Local AI: {model} {'ready' if ready else 'not downloaded'}")
+    return "  ·  ".join(parts)
 
 
 def _finish_sv_ttk(window: tk.Tk) -> None:
@@ -123,7 +132,10 @@ class NavyaApp:
         approval_dialog: Callable[[ApprovalRequest], bool] | None = None,
         listen: Callable[[], str] = listen_once,
         ai_status: Callable[[], str] = default_ai_status,
+        speaker: Callable[[str], Any] = speak,
+        hotkey: str | None = None,
     ) -> None:
+        self.speaker = speaker
         self.root = root
         self.listen = listen
         self.confirm = confirm or (lambda t, m: messagebox.askyesno(t, m, default="no"))
@@ -139,7 +151,8 @@ class NavyaApp:
             settings.data_dir / "history.db", settings.history_retention_days
         )
         self.live = tk.BooleanVar(root, value=False)
-        self.mode = tk.StringVar(root, value=MODES[0])
+        self.mode = tk.StringVar(root, value=default_mode())
+        self.speak_replies = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root, value="Ready.")
         self._busy = False
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
@@ -148,7 +161,34 @@ class NavyaApp:
         threading.Thread(
             target=lambda: self._events.put(("ai", ai_status())), daemon=True
         ).start()
+        self._hotkey = None
+        if hotkey:
+            from navya.hotkey import HotkeyListener
+
+            try:
+                listener = HotkeyListener(hotkey, lambda: self._events.put(("summon", None)))
+                if listener.start():
+                    self._hotkey = listener
+                    self.status.set(f"Ready. Press {hotkey.title()} anywhere to call Navya.")
+            except ValueError as exc:
+                self.status.set(f"Shortcut not set: {exc}")
         self._poll()
+
+    def close(self) -> None:
+        if self._hotkey is not None:
+            self._hotkey.stop()
+
+    def summon(self) -> None:
+        """Bring the window forward and start listening, like a wake shortcut."""
+
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(400, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+        self.goal.focus_set()
+        if not self._busy:
+            self.speak()
 
     # ----- layout -------------------------------------------------------
     def _build(self) -> None:
@@ -228,6 +268,9 @@ class NavyaApp:
                                           variable=self.live, command=self.toggle_live,
                                           style="Switch.TCheckbutton")
         self.live_check.pack(side="right")
+        self.voice_check = ttk.Checkbutton(options, text="Speak replies", variable=self.speak_replies,
+                                           style="Switch.TCheckbutton")
+        self.voice_check.pack(side="right", padx=16)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
@@ -235,6 +278,9 @@ class NavyaApp:
                                      command=self.start)
         self.run_button.pack(side="left")
         ttk.Label(actions, text="Ctrl+Enter", style="Muted.TLabel").pack(side="left", padx=10)
+        self.new_chat_button = ttk.Button(actions, text="New conversation",
+                                          command=self.session.new_conversation)
+        self.new_chat_button.pack(side="left", padx=(6, 0))
         self.stop_button = ttk.Button(actions, text="■  Stop", command=self.session.stop,
                                       state="disabled")
         self.stop_button.pack(side="right")
@@ -452,6 +498,10 @@ class NavyaApp:
                     self._set_busy(False)
                     self.status.set(f"Finished: {value.replace('_', ' ')}.")
                     self._refresh_history()
+                    if self.speak_replies.get():
+                        self.speaker(self.session.last_answer or f"Finished: {value.replace('_', ' ')}.")
+                elif kind == "summon":
+                    self.summon()
                 elif kind == "ai":
                     self.ai_label.configure(text=value)
                 elif kind == "heard":
@@ -476,5 +526,8 @@ def main() -> None:
 
         ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined,unused-ignore]
     root = tk.Tk()
-    NavyaApp(root)
-    root.mainloop()
+    app = NavyaApp(root, hotkey=os.environ.get("NAVYA_HOTKEY", "ctrl+alt+n"))
+    try:
+        root.mainloop()
+    finally:
+        app.close()

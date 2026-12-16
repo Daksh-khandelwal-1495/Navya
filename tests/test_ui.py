@@ -268,3 +268,44 @@ def test_theme_falls_back_instead_of_crashing() -> None:
         print(app.apply_theme(root), ttk.Style(root).theme_use())
     """)
     assert out == "False clam"
+
+
+def test_speak_replies_reads_the_answer_aloud(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    spoken: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path, speaker=spoken.append)
+    ui.speak_replies.set(True)
+    ui.session.last_answer = "It is 60."
+    ui._events.put(("done", "completed"))
+    pump(root, lambda: bool(spoken))
+    assert spoken == ["It is 60."]
+
+
+def test_new_conversation_forgets_earlier_messages(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.session.history = [{"request": "a", "answer": "b"}]
+    ui.new_chat_button.invoke()
+    assert ui.session.history == []
+
+
+def test_summon_brings_the_window_forward_and_listens(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, listen=lambda: "what time is it")
+    root.withdraw()
+    ui._events.put(("summon", None))
+    pump(root, lambda: "what time is it" in ui.goal.get("1.0", "end"))
+    assert root.state() != "withdrawn"
+
+
+def test_header_names_the_cloud_brain_when_configured(monkeypatch) -> None:
+    from navya.ui import app
+
+    monkeypatch.setattr("navya.cli.ollama_models", lambda: None)
+    monkeypatch.setenv("NAVYA_CLOUD_ENABLED", "1")
+    monkeypatch.setenv("NAVYA_CLOUD_PROVIDER", "nvidia")
+    monkeypatch.setenv("NAVYA_NVIDIA_API_KEY", "nvapi-x")
+    assert app.default_ai_status().startswith("Cloud AI: nemotron-3-ultra-550b-a55b")

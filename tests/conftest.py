@@ -65,8 +65,12 @@ def definition(
 
 @pytest.fixture(autouse=True)
 def no_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Keep the developer's real .env (and API keys) out of tests."""
+    """Keep the developer's real .env, API keys and NAVYA_* settings out of tests."""
 
+    import os
+
+    for name in [n for n in os.environ if n.startswith("NAVYA_")]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("NAVYA_ENV_FILE", str(tmp_path_factory.getbasetemp() / "no.env"))
 
 

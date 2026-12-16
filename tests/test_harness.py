@@ -93,9 +93,8 @@ def test_app_window_is_shown_after_opening_and_clicks_are_constrained(tmp_path: 
     outcome = runner.run("Open calculator and add 7 and 5")
     second = model.calls[1]
     assert "Display is 0" in json.dumps(second[1]["observations"])
-    sequence = options(second[2])["desktop.click_sequence"]
-    assert "Plus" in sequence["control_names"]["items"]["enum"]
-    assert sequence["window_title"]["enum"] == ["Calculator"]
+    assert "Plus" in options(second[2])["desktop.click"]["control_name"]["enum"]
+    assert options(second[2])["desktop.enter_on_keypad"]["window_title"]["enum"] == ["Calculator"]
     assert "Display is 12" in json.dumps(model.calls[2][1]["observations"])
     assert env.desktop.display == "12"
     assert env.approvals == ["desktop.open_app", "desktop.click_sequence"]
@@ -149,8 +148,8 @@ def test_open_app_waits_for_its_window_and_reports_the_title() -> None:
 def test_input_tools_appear_only_after_the_window_is_seen(tmp_path: Path) -> None:
     model = Recorder(turn(step("desktop.open_app", app="calculator")), turn(answer="x"))
     agent(tmp_path, model)[0].run("Open calculator and add 7 and 5")
-    assert "desktop.click_sequence" not in offered(model.calls[0][2])
-    assert "desktop.click_sequence" in offered(model.calls[1][2])
+    assert "desktop.enter_on_keypad" not in offered(model.calls[0][2])
+    assert "desktop.enter_on_keypad" in offered(model.calls[1][2])
 
 
 def test_repeating_a_finished_sequence_ends_with_the_offered_answer(tmp_path: Path) -> None:
@@ -232,3 +231,62 @@ def test_open_app_reuses_an_open_window_instead_of_launching_another() -> None:
                                            "note": "already open; brought to front"}
     assert ("launch", "notepad.exe") not in backend.calls
     assert ("focus", 9) in backend.calls
+
+
+def test_multi_skill_instructions_follow_the_order_of_the_request() -> None:
+    skill = KeywordRouter().route("Work out 15 times 4 on the calculator and save it in result.txt")
+    assert skill.name == "app+files"
+    skill = KeywordRouter().route("Read notes.md and type the owner's name into Notepad")
+    assert skill.name == "files+app"
+
+
+def test_files_are_pre_listed_only_when_files_come_first(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    agent(tmp_path, model)[0].run("Work out 15 times 4 on the calculator and save it in result.txt")
+    assert model.calls[0][1]["observations"] == []
+
+
+def test_urls_are_limited_to_the_exact_ones_requested(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    agent(tmp_path, model)[0].run(
+        "Which page mentions rain: https://docs.example.org/ or https://news.example.org/today ?"
+    )
+    url = options(model.calls[0][2])["browser.read_page"]["url"]
+    assert url["enum"] == ["https://docs.example.org/", "https://news.example.org/today"]
+
+
+def test_keypad_replaces_the_button_list_for_calculator_windows(tmp_path: Path) -> None:
+    model = Recorder(turn(step("desktop.open_app", app="calculator")), turn(answer="x"))
+    agent(tmp_path, model)[0].run("Open calculator and add 7 and 5")
+    second = offered(model.calls[1][2])
+    assert "desktop.enter_on_keypad" in second and "desktop.click_sequence" not in second
+
+
+def test_explorer_accepts_workspace_as_the_root(tmp_path: Path) -> None:
+    from navya.tools.workspace import WorkspaceService
+
+    service = WorkspaceService(tmp_path / "ws")
+    assert service.folder_path("workspace") == service.root
+    assert service.folder_path("my workspace folder") == service.root
+
+
+def test_done_is_refused_until_the_requested_save_happens(tmp_path: Path) -> None:
+    model = Recorder(
+        turn(step("browser.read_page", url="https://docs.example.org/")),
+        turn(answer="The title will be saved in title.txt"),
+        turn(step("workspace.create_text_file", relative_path="title.txt", content="Example Docs Home")),
+        turn(answer="Saved."),
+    )
+    runner, env = agent(tmp_path, model)
+    outcome = runner.run("Read the title of https://docs.example.org/ and save it in a file named title.txt")
+    assert outcome.answer == "Saved."
+    assert (env.workspace / "title.txt").read_text() == "Example Docs Home"
+    pushback = json.dumps(model.calls[2][1]["observations"])
+    assert "not done yet" in pushback and "save" in pushback
+
+
+def test_done_gate_gives_up_after_two_reminders(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="I saved it"))
+    outcome = agent(tmp_path, model)[0].run("Save the word hello in a file named h.txt")
+    assert outcome.answer == "I saved it"
+    assert len(model.calls) == 3

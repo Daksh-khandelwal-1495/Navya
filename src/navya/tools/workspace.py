@@ -173,6 +173,10 @@ class WorkspaceService:
         """A folder inside the workspace (the root when empty)."""
 
         path = self._resolve(folder) if folder.strip() else self.root
+        names_for_root = {".", "/", "\\", "root", "workspace", "my workspace", "the workspace",
+                          "workspace folder", "my workspace folder", "the workspace folder"}
+        if not path.is_dir() and folder.strip().casefold() in names_for_root:
+            path = self.root
         if not path.is_dir():
             raise WorkspaceAccessError(f"No such workspace folder: {folder}")
         return path

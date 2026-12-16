@@ -24,7 +24,7 @@ from navya.schemas import (
     ToolCall,
     ToolResult,
 )
-from navya.skills import KeywordRouter, Router, Skill
+from navya.skills import KeywordRouter, Router, Skill, requirements
 from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
 
 _MAX_OBSERVATION_CHARS = 2_000
@@ -165,9 +165,13 @@ def _system_prompt(tools: list[ToolInfo], max_steps: int, playbook: str = "") ->
 class _Memory:
     """Facts the harness learned from tool results, used to constrain arguments."""
 
-    def __init__(self) -> None:
+    def __init__(self, goal: str = "") -> None:
         self.files: list[str] = []
         self.controls: dict[str, list[str]] = {}
+        # Exact URLs from the request, without sentence punctuation stuck to them.
+        self.urls = list(dict.fromkeys(
+            u.rstrip(".,;:!?)") for u in re.findall(r"https?://[^\s<>\"']+", goal)
+        ))
 
     def learn(self, call: ToolCall, result: ToolResult) -> None:
         if not result.success or result.skipped:
@@ -193,8 +197,17 @@ class _Memory:
     def seen_controls(self) -> bool:
         return any(self.controls.values())
 
+    def keypad_window(self) -> bool:
+        """A Calculator-style window is known, so whole expressions can be entered."""
+
+        keypad = {"One", "Two", "Plus", "Equals"}
+        return any(keypad <= set(names) for names in self.controls.values())
+
     def constraints(self) -> Constraints:
         result: Constraints = {}
+        if self.urls:
+            for tool in ("browser.read_page", "browser.follow_link"):
+                result[tool] = {"url": {"enum": self.urls}}
         if self.files:
             result["workspace.read_text_file"] = {"relative_path": {"enum": self.files}}
             for tool in ("workspace.copy_file", "workspace.move_file"):
@@ -248,7 +261,9 @@ class Agent:
         # Input tools stay hidden until the window's real control names are known.
         offered = [
             t for t in self._offered(goal, skill)
-            if t.name not in _INPUT_TOOLS or memory.seen_controls()
+            if (t.name not in _INPUT_TOOLS or memory.seen_controls())
+            # With a keypad available, button lists only invite dropped digits.
+            and not (t.name == "desktop.click_sequence" and memory.keypad_window())
         ] or self._offered(goal, skill)
         constraints = memory.constraints()
         system = _system_prompt(offered, self.controller.settings.max_steps, skill.playbook)
@@ -337,7 +352,9 @@ class Agent:
             return outcome(refused.state, error=refused.error)
 
         skill = self.router.route(goal)
-        memory = _Memory()
+        memory = _Memory(goal)
+        needed = requirements(goal, skill)
+        reminders = 0
 
         def execute(steps: list[ToolCall], by: str) -> TaskResult:
             result = self.controller.run(
@@ -372,7 +389,7 @@ class Agent:
                 execute([ToolCall(name=name, arguments=arguments, expected_outcome="Observe.")],
                         "harness")
 
-        if "files" in skill.name.split("+"):
+        if skill.name.split("+")[0] == "files":
             look("workspace.list_files", {})
 
         ran: set[str] = set()
@@ -411,6 +428,15 @@ class Agent:
             new_calls = fresh
             ran.update(keys)
             if not new_calls:
+                done = {r.tool_name for r in results if r.success or r.skipped}
+                missing = [r for r in needed if not (r.tools & done)]
+                if missing and reminders < 2 and not answer_only:
+                    reminders += 1
+                    observations.append({
+                        "step": len(calls), "by": "harness", "tool": "progress check",
+                        "status": "not done yet", "result": missing[0].reminder,
+                    })
+                    continue
                 return outcome(TaskState.COMPLETED, answer=turn.answer)
             if len(calls) + len(new_calls) > self.controller.settings.max_steps:
                 answer_only = True  # out of steps: answer from what has been observed

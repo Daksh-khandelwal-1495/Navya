@@ -101,18 +101,60 @@ def combine(skills: list[Skill]) -> Skill:
 
 
 class KeywordRouter:
-    """Deterministic routing by recognisable words; several matches are combined."""
+    """Deterministic routing by recognisable words; several matches are combined in
+    the order they appear in the request, so instructions follow the user's order."""
 
     def route(self, goal: str) -> Skill:
-        matched = []
-        if _URL.search(goal):
-            matched.append(SKILLS["web"])
-        if any(app in goal.casefold() for app in DEFAULT_APP_ALLOWLIST):
-            matched.append(SKILLS["app"])
-        if _FILE.search(goal):
-            matched.append(SKILLS["files"])
-        if _SCREEN.search(goal):
-            matched.append(SKILLS["screen"])
-        if _TIME.search(goal) and not matched:
-            matched.append(SKILLS["info"])
-        return combine(matched)
+        lowered = goal.casefold()
+        found: list[tuple[int, Skill]] = []
+        if match := _URL.search(goal):
+            found.append((match.start(), SKILLS["web"]))
+        apps = [lowered.find(app) for app in DEFAULT_APP_ALLOWLIST if app in lowered]
+        if apps:
+            found.append((min(apps), SKILLS["app"]))
+        if match := _FILE.search(goal):
+            found.append((match.start(), SKILLS["files"]))
+        if match := _SCREEN.search(goal):
+            found.append((match.start(), SKILLS["screen"]))
+        if not found and (match := _TIME.search(goal)):
+            found.append((match.start(), SKILLS["info"]))
+        return combine([skill for _, skill in sorted(found, key=lambda pair: pair[0])])
+
+
+@dataclass(frozen=True, slots=True)
+class Requirement:
+    """Something the request clearly asks for, checked before an answer is accepted."""
+
+    tools: frozenset[str]
+    reminder: str
+
+
+_WRITE = re.compile(r"\b(save|create|write|make|copy|move|rename)\b", re.IGNORECASE)
+_TYPE = re.compile(r"\btype\b", re.IGNORECASE)
+_NUMBER = re.compile(r"\d|\b(plus|minus|times|multiply|divide|add)\b", re.IGNORECASE)
+
+
+def requirements(goal: str, skill: Skill) -> list[Requirement]:
+    """Actions a request needs before the agent may say it is done."""
+
+    parts = set(skill.name.split("+"))
+    needed: list[Requirement] = []
+    if "files" in parts and _WRITE.search(goal):
+        needed.append(Requirement(
+            frozenset({"workspace.create_text_file", "workspace.create_folder",
+                       "workspace.copy_file", "workspace.move_file"}),
+            "The request asks you to save or change files, and no such step has run. "
+            "Do it with the workspace tools before answering.",
+        ))
+    if "app" in parts and _TYPE.search(goal):
+        needed.append(Requirement(
+            frozenset({"desktop.type_text"}),
+            "The request asks you to type text into an app; use desktop.type_text before answering.",
+        ))
+    if "app" in parts and "calculator" in goal.casefold() and _NUMBER.search(goal):
+        needed.append(Requirement(
+            frozenset({"desktop.enter_on_keypad", "desktop.click", "desktop.click_sequence"}),
+            "The request asks you to use the calculator; open it and use desktop.enter_on_keypad, "
+            "then read the result from its display.",
+        ))
+    return needed

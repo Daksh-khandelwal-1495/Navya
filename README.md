@@ -103,7 +103,8 @@ navya agent "..." --model cloud
 - The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
 - The agent has been tried with `qwen2.5:3b` on simple one or two step tasks (about 15 s each on a GTX 1650). A small model can pick unneeded tools or misstate results, so check its answer against the listed steps. The cloud adapter has never run against the real service.
 - No vision: the model never sees screenshot images. No voice or graphical UI.
-- Desktop click and type have only been tested with a fake backend.
+- Desktop click has been verified on the real Windows Calculator; typing has only been tested with a fake backend.
+- Click and type bring the approved window to the front first, and refuse if two windows match the title.
 
 ## Documentation
 

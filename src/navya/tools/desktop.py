@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -46,6 +47,7 @@ class DesktopBackend(Protocol):
     def launch(self, executable: str) -> None: ...
     def windows(self) -> list[WindowInfo]: ...
     def foreground(self) -> WindowInfo | None: ...
+    def focus(self, handle: int) -> None: ...
     def list_controls(self, handle: int) -> list[dict[str, str]]: ...
     def click(self, handle: int, control_name: str) -> None: ...
     def type_text(self, handle: int, control_name: str, text: str) -> None: ...
@@ -112,6 +114,10 @@ class PywinautoBackend:
 
         handle = ctypes.windll.user32.GetForegroundWindow()  # type: ignore[attr-defined,unused-ignore]
         return _window_info(int(handle)) if handle else None
+
+    def focus(self, handle: int) -> None:
+        self._window(handle).wrapper_object().set_focus()
+        time.sleep(0.3)  # let Windows finish switching before the foreground check
 
     def _window(self, handle: int) -> Any:
         from pywinauto import Desktop
@@ -189,9 +195,18 @@ class DesktopService:
         raise DesktopAccessError("No window of an allowlisted application matches that title.")
 
     def _check_target(self, window_title: str) -> int:
+        """Bring the one approved window forward and prove it is there before input."""
+
         self._guard()
+        matches = [w for w in self._backend.windows() if self._allowed(w, window_title)]
+        if len(matches) > 1:
+            raise DesktopAccessError("That title matches more than one window; be more specific.")
+        if matches:
+            front = self._backend.foreground()
+            if front is None or front.handle != matches[0].handle:
+                self._backend.focus(matches[0].handle)
         front = self._backend.foreground()
-        if front is None or not self._allowed(front, window_title):
+        if not matches or front is None or front.handle != matches[0].handle:
             found = front.title if front else ""
             raise DesktopAccessError(
                 f"Target window is not an allowlisted app in the foreground (found {found!r}); stopping."

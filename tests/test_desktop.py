@@ -24,12 +24,18 @@ class FakeBackend:
         self.front = WindowInfo(1, foreground, process)
         self.others: list[WindowInfo] = []
         self.calls: list[tuple] = []
+        self.focus_works = True
 
     def launch(self, executable: str) -> None:
         self.calls.append(("launch", executable))
 
     def windows(self) -> list[WindowInfo]:
         return [self.front, *self.others]
+
+    def focus(self, handle: int) -> None:
+        self.calls.append(("focus", handle))
+        if self.focus_works:
+            self.front = next(w for w in [self.front, *self.others] if w.handle == handle)
 
     def foreground(self) -> WindowInfo | None:
         return self.front
@@ -173,4 +179,33 @@ def test_app_name_must_appear_in_goal(tmp_path: Path) -> None:
     )
     result = controller_for(tmp_path, backend, dry_run=False, approver=lambda _r: True).run(plan)
     assert result.state is TaskState.FAILED
+    assert backend.calls == []
+
+
+def background_notepad(focus_works: bool = True):
+    backend = FakeBackend("PowerShell", "WindowsTerminal.exe")
+    backend.others = [WindowInfo(2, "Untitled - Notepad", "Notepad.exe")]
+    backend.focus_works = focus_works
+    service, _ = make_service(backend)
+    return service, backend
+
+
+def test_approved_target_is_brought_forward_then_clicked() -> None:
+    service, backend = background_notepad()
+    service.click("Notepad", "Text editor")
+    assert backend.calls == [("focus", 2), ("click", 2, "Text editor")]
+
+
+def test_nothing_is_sent_if_the_window_will_not_come_forward() -> None:
+    service, backend = background_notepad(focus_works=False)
+    with pytest.raises(DesktopAccessError, match="foreground"):
+        service.type_text("Notepad", "Text editor", "hi")
+    assert backend.calls == [("focus", 2)]
+
+
+def test_two_matching_windows_are_ambiguous_and_refused() -> None:
+    service, backend = background_notepad()
+    backend.others.append(WindowInfo(3, "diary - Notepad", "Notepad.exe"))
+    with pytest.raises(DesktopAccessError, match="more than one"):
+        service.click("Notepad", "Text editor")
     assert backend.calls == []

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import time
+import tkinter
+from pathlib import Path
+
+import pytest
+
+from navya.approvals import ApprovalRequest
+from navya.ui.session import MODES, UiSession
+
+
+def make(tmp_path: Path, approve=lambda _r: True):
+    lines: list[tuple[str, str]] = []
+    session = UiSession(lambda text, kind: lines.append((kind, text)), approve, base_dir=tmp_path)
+    return session, lines
+
+
+def text(lines) -> str:
+    return "\n".join(line for _, line in lines)
+
+
+def test_dry_run_shows_plan_and_writes_nothing(tmp_path: Path) -> None:
+    session, lines = make(tmp_path)
+    state = session.run("Create a file named a.txt with text: hi", MODES[0], live=False)
+    assert state == "completed"
+    assert "Plan (1 step)" in text(lines)
+    assert "DRY RUN" in text(lines)
+    assert not (tmp_path / "data" / "workspace" / "a.txt").exists()
+
+
+def test_live_run_asks_for_approval_and_honours_denial(tmp_path: Path) -> None:
+    asked: list[ApprovalRequest] = []
+    session, _ = make(tmp_path, approve=lambda r: asked.append(r) or False)
+    state = session.run("Create a file named a.txt with text: hi", MODES[0], live=True)
+    assert state == "needs_user_input"
+    assert asked[0].tool_name == "workspace.create_text_file"
+    assert not (tmp_path / "data" / "workspace" / "a.txt").exists()
+
+
+def test_live_run_with_approval_writes(tmp_path: Path) -> None:
+    session, _ = make(tmp_path)
+    session.run("Create a file named a.txt with text: hi", MODES[0], live=True)
+    assert (tmp_path / "data" / "workspace" / "a.txt").read_text() == "hi"
+
+
+def test_results_are_shown_in_readable_form(tmp_path: Path) -> None:
+    session, lines = make(tmp_path)
+    session.run("List the files in my workspace", MODES[0], live=False)
+    assert any(kind == "result" and "files" in line for kind, line in lines)
+
+
+def test_planning_problems_are_reported_not_raised(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("NAVYA_OLLAMA_MODEL", raising=False)
+    session, lines = make(tmp_path)
+    assert session.run("hello", "Local AI agent", live=False) == "failed"
+    assert "NAVYA_OLLAMA_MODEL" in text(lines)
+    assert session.run("   ", MODES[0], live=False) == "failed"
+
+
+def test_stop_before_next_step_cancels(tmp_path: Path) -> None:
+    session, _ = make(tmp_path, approve=lambda _r: session.stop() or True)
+    state = session.run("Create a file named a.txt with text: hi", MODES[0], live=True)
+    assert state == "cancelled"
+    assert not (tmp_path / "data" / "workspace" / "a.txt").exists()
+
+
+@pytest.fixture(scope="module")
+def interpreter():
+    """One Tcl interpreter for the module; repeated Tk() start-up is flaky on Windows."""
+
+    try:
+        master = tkinter.Tk()
+    except tkinter.TclError as exc:
+        pytest.skip(f"no display: {exc}")
+    master.withdraw()
+    yield master
+    master.destroy()
+
+
+@pytest.fixture
+def root(interpreter):
+    scaling = interpreter.tk.call("tk", "scaling")
+    window = tkinter.Toplevel(interpreter)
+    window.withdraw()
+    yield window
+    window.destroy()
+    interpreter.tk.call("tk", "scaling", scaling)
+
+
+def pump(window, done, limit: float = 15.0) -> None:
+    end = time.monotonic() + limit
+    while not done():
+        assert time.monotonic() < end, "UI did not finish"
+        window.update()
+        time.sleep(0.02)
+
+
+def test_window_runs_a_task_and_returns_to_idle(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    assert ui.badge.cget("text") == "DRY RUN"
+    ui.goal.insert("1.0", "List the files in my workspace")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert "workspace.list_files" in ui.log.get("1.0", "end")
+    assert str(ui.run_button.cget("state")) == "normal"
+    assert str(ui.stop_button.cget("state")) == "disabled"
+
+
+def test_window_live_mode_needs_confirmation(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    answers = iter([False, True])
+    ui = NavyaApp(root, base_dir=tmp_path, confirm=lambda _t, _m: next(answers))
+    ui.live_check.invoke()
+    assert ui.live.get() is False and ui.badge.cget("text") == "DRY RUN"
+    ui.live_check.invoke()
+    assert ui.live.get() is True and ui.badge.cget("text") == "LIVE ACTIONS"
+
+
+def test_window_voice_fills_the_box_without_running(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, listen=lambda: "list my files")
+    ui.speak_button.invoke()
+    pump(root, lambda: "list my files" in ui.goal.get("1.0", "end"))
+    assert not (tmp_path / "data" / "audit.jsonl").exists()
+
+
+def test_window_approval_reaches_the_dialog(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    asked: list[ApprovalRequest] = []
+    ui = NavyaApp(
+        root,
+        base_dir=tmp_path,
+        confirm=lambda _t, _m: True,
+        approval_dialog=lambda r: asked.append(r) or True,
+    )
+    ui.live_check.invoke()
+    ui.goal.insert("1.0", "Create a file named a.txt with text: hi")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert asked and (tmp_path / "data" / "workspace" / "a.txt").exists()
+
+
+@pytest.mark.parametrize("size", ["", "700x480"])
+def test_every_button_is_fully_visible(root, tmp_path: Path, size: str) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    root.tk.call("tk", "scaling", 2.0)  # high-DPI display
+    if size:
+        root.geometry(size)
+    root.attributes("-alpha", 0.0)
+    root.deiconify()
+    root.update()
+    right_edge = root.winfo_rootx() + root.winfo_width()
+    for button in (
+        ui.run_button, ui.speak_button, ui.pause_button, ui.resume_button, ui.stop_button,
+        ui.live_check,
+    ):
+        assert button.winfo_width() >= button.winfo_reqwidth(), button.cget("text")
+        assert button.winfo_rootx() + button.winfo_width() <= right_edge, button.cget("text")

@@ -1,0 +1,1 @@
+"""Desktop window for Navya."""

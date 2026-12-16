@@ -19,7 +19,7 @@ from navya.agent import Agent, Model
 from navya.approvals import ApprovalRequest
 from navya.audit import AuditLogger, redact, scrub, verify_chain
 from navya.config import Settings
-from navya.controller import Approver, CancellationToken, TaskController
+from navya.controller import Approver, CancellationToken, Observer, TaskController
 from navya.history import TaskHistory
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
@@ -57,7 +57,10 @@ def echo_handler(arguments: BaseModel) -> dict[str, str]:
 
 
 def build_controller(
-    base_dir: Path | None = None, live: bool = False, approver: Approver | None = None
+    base_dir: Path | None = None,
+    live: bool = False,
+    approver: Approver | None = None,
+    observer: Observer | None = None,
 ) -> TaskController:
     """Build the runtime with every registered tool; dry-run unless ``live``."""
 
@@ -89,7 +92,7 @@ def build_controller(
         PolicyEngine(),
         AuditLogger(settings.data_dir / "audit.jsonl"),
         approver=approver,
-        observer=lambda message: console.print(message, markup=False),
+        observer=observer or (lambda message: console.print(message, markup=False)),
     )
 
 
@@ -516,3 +519,12 @@ def listen() -> None:
         console.print(str(exc), markup=False)
         raise typer.Exit(code=1) from exc
     console.print(f"Heard: {heard}", markup=False)
+
+
+@app.command()
+def ui() -> None:
+    """Open the Navya desktop window."""
+
+    from navya.ui.app import main
+
+    main()

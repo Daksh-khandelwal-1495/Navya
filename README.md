@@ -40,6 +40,16 @@ mypy src
 
 Everything starts in **dry-run mode**: read-only tools run, anything that writes or controls the desktop is skipped.
 
+## Desktop window
+
+```powershell
+navya ui
+```
+
+Type a task (or press **Speak** and check the transcript), choose simple commands or an AI agent, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
+
+Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.
+
 ## Commands
 
 ```powershell
@@ -100,11 +110,12 @@ navya agent "..." --model cloud
 
 ## Known limitations
 
-- Voice and a graphical UI are out of MVP scope (later phases).
+- Voice input only (no spoken replies); dictation accuracy is modest.
 - Desktop control uses UI Automation control names only; no coordinate clicks or OCR.
 - The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
 - The agent has been tried with `qwen2.5:3b` on simple one or two step tasks (about 15 s each on a GTX 1650). A small model can pick unneeded tools or misstate results, so check its answer against the listed steps. The cloud adapter has never run against the real service.
-- No vision: the model never sees screenshot images. No voice or graphical UI.
+- No vision: the model never sees screenshot images, only OCR text when it asks.
+- With `qwen2.5:3b` the agent can read files and web pages, but it does not reliably complete multi-step app control such as operating Calculator.
 - Desktop click has been verified on the real Windows Calculator; typing has only been tested with a fake backend.
 - Click and type bring the approved window to the front first, and refuse if two windows match the title.
 

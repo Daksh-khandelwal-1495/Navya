@@ -29,6 +29,7 @@ from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, PywinautoBackend, register_desktop_tools
+from navya.tools.ocr import register_ocr_tool
 from navya.tools.screenshot import (
     ScreenshotService,
     cleanup_screenshots,
@@ -37,6 +38,7 @@ from navya.tools.screenshot import (
 from navya.tools.system import register_policy_tools, register_system_tools
 from navya.tools.window import register_window_tool
 from navya.tools.workspace import WorkspaceService, register_workspace_tools
+from navya.voice import VoiceError, listen_once
 
 app = typer.Typer(
     help="Navya: local intelligence, thoughtful action.", no_args_is_help=True
@@ -75,6 +77,7 @@ def build_controller(
     register_system_tools(registry)
     register_policy_tools(registry)
     register_window_tool(registry)
+    register_ocr_tool(registry)
     register_desktop_tools(registry, DesktopService(PywinautoBackend()))
     assert settings.workspace_root is not None
     register_workspace_tools(registry, WorkspaceService(settings.workspace_root))
@@ -387,7 +390,7 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
         model = CloudPlanner.from_env(infos, share_results=True)
         console.print(
             "CLOUD AGENT: your task, the tool list and tool results (file and page text) "
-            "will be sent to a remote model. Screenshot images are never sent.",
+            "will be sent to a remote model. Screen text read on request is sent too; screenshot images are never sent.",
             markup=False,
             style="bold yellow",
         )
@@ -500,3 +503,16 @@ def resume() -> None:
 
     pause_file(Settings.default()).unlink(missing_ok=True)
     console.print("Resume requested.", markup=False)
+
+
+@app.command()
+def listen() -> None:
+    """Push-to-talk: transcribe one sentence. Nothing is run."""
+
+    console.print("Listening... speak now.", markup=False)
+    try:
+        heard = listen_once()
+    except VoiceError as exc:
+        console.print(str(exc), markup=False)
+        raise typer.Exit(code=1) from exc
+    console.print(f"Heard: {heard}", markup=False)

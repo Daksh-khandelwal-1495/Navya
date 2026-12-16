@@ -21,6 +21,9 @@ _CREATE = re.compile(
 _READ = re.compile(rf"\bread\b(?:\s+the)?(?:\s+file)?\s+{_FILE}", re.IGNORECASE)
 _LIST = re.compile(r"\blist\b.*\b(files?|workspace)\b|\bwhat files\b", re.IGNORECASE | re.DOTALL)
 _SCREEN = re.compile(r"\b(screenshot|screen|foreground)\b", re.IGNORECASE)
+_SCREEN_TEXT = re.compile(
+    r"\b(text on|read)\b.*\bscreen\b|\bscreen\b.*\b(say|says|text)\b", re.IGNORECASE
+)
 _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _OPEN = re.compile(r"\bopen\s+(?:the\s+)?(\w+)", re.IGNORECASE)
 
@@ -59,7 +62,9 @@ class RulePlanner:
             )
 
         steps: list[ToolCall] = []
-        if _SCREEN.search(text):
+        if _SCREEN_TEXT.search(text):
+            steps.append(_step("screen.read_text", {}, "Visible screen text is returned."))
+        elif _SCREEN.search(text):
             steps.append(_step("screen.foreground_window", {}, "The foreground window title is reported."))
             steps.append(_step("screen.capture", {}, "One local screenshot is captured."))
         if _LIST.search(text):

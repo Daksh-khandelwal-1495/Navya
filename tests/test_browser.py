@@ -33,6 +33,8 @@ class FakePage:
     def locator(self, selector: str) -> FakeLocator:
         if selector == "body":
             return FakeLocator(text="Visible documentation text")
+        if selector == "a":
+            return FakeLocator()  # no evaluate_all: the page reports no links
         assert selector == "h1, h2, h3, h4, h5, h6"
         return FakeLocator(texts=["Python", "Tutorial"])
 
@@ -89,6 +91,7 @@ def test_browser_inspection_uses_a_dedicated_profile_and_disables_downloads(tmp_
         "title": "Python Documentation",
         "headings": ["Python", "Tutorial"],
         "visible_text": "Visible documentation text",
+        "links": [],
     }
     assert fake.chromium.launch_arguments == {
         "user_data_dir": str((tmp_path / "profile").resolve()),

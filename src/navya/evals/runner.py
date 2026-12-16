@@ -13,7 +13,7 @@ from navya.agent import Agent, Model
 from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.controller import TaskController
-from navya.evals.fakes import FakeCalculator, FakeImage, FakeWeb
+from navya.evals.fakes import FakeDesktop, FakeImage, FakeWeb
 from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_TEXT, Env, EvalTask
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
@@ -24,7 +24,11 @@ from navya.tools.ocr import register_ocr_tool
 from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
 from navya.tools.system import register_policy_tools, register_system_tools
 from navya.tools.window import register_window_tool
-from navya.tools.workspace import WorkspaceService, register_workspace_tools
+from navya.tools.workspace import (
+    WorkspaceService,
+    register_folder_opener,
+    register_workspace_tools,
+)
 
 
 class TracingModel:
@@ -66,12 +70,15 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     workspace.mkdir(parents=True)
     for name, text in FILES.items():
         (workspace / name).write_text(text, encoding="utf-8")
-    desktop = FakeCalculator()
-    env = Env(workspace=workspace, desktop=desktop)
+    desktop = FakeDesktop()
+    web = FakeWeb(PAGES)
+    env = Env(workspace=workspace, desktop=desktop, web=web)
     registry = ToolRegistry()
     register_system_tools(registry, now=lambda: datetime.fromisoformat(NOW))
     register_policy_tools(registry)
-    register_workspace_tools(registry, WorkspaceService(workspace))
+    files = WorkspaceService(workspace)
+    register_workspace_tools(registry, files)
+    register_folder_opener(registry, files, opener=desktop.opened_folders.append)
     register_screenshot_tool(registry, ScreenshotService(root / "shots", capture_image=FakeImage))
     register_window_tool(registry, title_provider=lambda: desktop.front.title if desktop.front else None)
     register_ocr_tool(registry, capture=lambda: None, recognize=lambda _image: SCREEN_TEXT)
@@ -79,11 +86,13 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         registry,
         BrowserService(
             root / "profile",
-            playwright_factory=lambda: cast(Any, FakeWeb(PAGES)),
+            playwright_factory=lambda: cast(Any, web),
             resolver=lambda _host: ["93.184.216.34"],
         ),
     )
-    register_desktop_tools(registry, DesktopService(desktop, is_admin=lambda: False))
+    register_desktop_tools(
+        registry, DesktopService(desktop, is_admin=lambda: False, wait_seconds=0)
+    )
     settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
 
     def approve(request: Any) -> bool:

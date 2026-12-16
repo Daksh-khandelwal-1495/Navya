@@ -23,15 +23,28 @@ class Skill:
 SKILLS: dict[str, Skill] = {
     "files": Skill(
         "files",
-        ("workspace.list_files", "workspace.read_text_file", "workspace.create_text_file"),
-        "The workspace files are already listed in the observations. To answer about a file, "
-        "read it with workspace.read_text_file, then answer from its content. Create a file "
-        "only when the user asks you to.",
+        (
+            "workspace.list_files",
+            "workspace.read_text_file",
+            "workspace.search_text",
+            "workspace.create_text_file",
+            "workspace.create_folder",
+            "workspace.copy_file",
+            "workspace.move_file",
+            "workspace.open_in_explorer",
+        ),
+        "The workspace files and folders are already listed in the observations. Read a file "
+        "with workspace.read_text_file; find text across files with workspace.search_text. "
+        "Create files or folders, copy, move or rename only when the user asks. Paths are "
+        "relative to the workspace, e.g. archive/notes.md. To show a folder to the user, use "
+        "workspace.open_in_explorer.",
     ),
     "web": Skill(
         "web",
-        ("browser.read_page",),
-        "Read the exact URL from the goal with browser.read_page, then answer from the page.",
+        ("browser.read_page", "browser.follow_link"),
+        "Read the exact URL from the goal with browser.read_page. To open a link on that page, "
+        "use browser.follow_link with the same URL and the link's text from the page's links. "
+        "Answer only from page content.",
     ),
     "app": Skill(
         "app",
@@ -47,7 +60,9 @@ SKILLS: dict[str, Skill] = {
         "and control names. 3) For arithmetic, use ONE desktop.enter_on_keypad step with the "
         "whole expression ending in =, e.g. keys \"12*3=\". For other buttons, use "
         "desktop.click_sequence with exact control names. "
-        "4) The harness shows the window again; answer with the value on its display.",
+        "4) The harness shows the window again; answer with the value on its display. "
+        "To write in Notepad, use desktop.type_text with the control named Text editor. "
+        "Open each app you need with its own desktop.open_app step.",
     ),
     "screen": Skill(
         "screen",
@@ -65,23 +80,39 @@ class Router(Protocol):
 
 
 _URL = re.compile(r"https?://", re.IGNORECASE)
-_FILE = re.compile(r"\b[\w\-]+\.(txt|md)\b|\b(file|files|workspace|folder)\b", re.IGNORECASE)
+_FILE = re.compile(
+    r"\b[\w\-]+\.(txt|md)\b|\b(file|files|workspace|folders?|explorer|rename|copy|move)\b",
+    re.IGNORECASE,
+)
 _SCREEN = re.compile(r"\bscreen\b", re.IGNORECASE)
 _TIME = re.compile(r"\b(time|date|today|clock)\b", re.IGNORECASE)
 
 
+def combine(skills: list[Skill]) -> Skill:
+    """One skill offering the tools and instructions of several."""
+
+    if not skills:
+        return SKILLS["general"]
+    if len(skills) == 1:
+        return skills[0]
+    tools = tuple(dict.fromkeys(t for skill in skills for t in skill.tools))
+    playbook = "\n".join(f"For the {s.name} part: {s.playbook}" for s in skills)
+    return Skill("+".join(s.name for s in skills), tools, playbook)
+
+
 class KeywordRouter:
-    """Deterministic routing by recognisable words."""
+    """Deterministic routing by recognisable words; several matches are combined."""
 
     def route(self, goal: str) -> Skill:
+        matched = []
         if _URL.search(goal):
-            return SKILLS["web"]
+            matched.append(SKILLS["web"])
         if any(app in goal.casefold() for app in DEFAULT_APP_ALLOWLIST):
-            return SKILLS["app"]
+            matched.append(SKILLS["app"])
         if _FILE.search(goal):
-            return SKILLS["files"]
+            matched.append(SKILLS["files"])
         if _SCREEN.search(goal):
-            return SKILLS["screen"]
-        if _TIME.search(goal):
-            return SKILLS["info"]
-        return SKILLS["general"]
+            matched.append(SKILLS["screen"])
+        if _TIME.search(goal) and not matched:
+            matched.append(SKILLS["info"])
+        return combine(matched)

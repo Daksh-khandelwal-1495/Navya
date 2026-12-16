@@ -8,7 +8,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol, cast
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,6 +32,15 @@ class BrowserReadArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str = Field(min_length=1, max_length=2_048)
+
+
+class FollowLinkArguments(BaseModel):
+    """Open a user-requested page, then one same-site link on it, chosen by its text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1, max_length=2_048)
+    link_text: str = Field(min_length=1, max_length=200)
 
 
 class BrowserLocator(Protocol):
@@ -112,8 +121,16 @@ class BrowserService:
     def inspect(self, arguments: BrowserReadArguments) -> dict[str, object]:
         """Open one HTTP(S) URL and extract only read-only visible page metadata."""
 
-        self._validate_url(arguments.url)
-        self._check_public(arguments.url)
+        return self._visit(arguments.url)
+
+    def follow_link(self, arguments: FollowLinkArguments) -> dict[str, object]:
+        """Open a page, then the same-site link whose text matches ``link_text``."""
+
+        return self._visit(arguments.url, arguments.link_text)
+
+    def _visit(self, url: str, link_text: str | None = None) -> dict[str, object]:
+        self._validate_url(url)
+        self._check_public(url)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         with self._playwright_factory() as playwright:
             context = playwright.chromium.launch_persistent_context(
@@ -126,17 +143,58 @@ class BrowserService:
                 if route is not None:
                     route("**/*", self._filter_request)
                 page = context.new_page()
-                page.goto(arguments.url, wait_until="domcontentloaded")
-                final_url = str(getattr(page, "url", "") or arguments.url)
+                page.goto(url, wait_until="domcontentloaded")
+                final_url = str(getattr(page, "url", "") or url)
                 self._check_public(final_url)
+                shown = url
+                if link_text is not None:
+                    target = self._find_link(page, final_url, link_text)
+                    page.goto(target, wait_until="domcontentloaded")
+                    shown = str(getattr(page, "url", "") or target)
+                    self._check_public(shown)
                 return {
-                    "url": arguments.url,
+                    "url": shown,
                     "title": page.title(),
                     "headings": page.locator("h1, h2, h3, h4, h5, h6").all_inner_texts(),
                     "visible_text": page.locator("body").inner_text()[: self.max_visible_text_chars],
+                    "links": [text for text, _ in self._links(page)][:40],
                 }
             finally:
                 context.close()
+
+    @staticmethod
+    def _links(page: Any) -> list[tuple[str, str]]:
+        """Visible text and address of each link on the page."""
+
+        try:
+            pairs = page.locator("a").evaluate_all(
+                "els => els.map(e => [(e.innerText || '').trim(), e.href])"
+            )
+        except AttributeError:
+            return []
+        seen: dict[str, str] = {}
+        for text, href in pairs:
+            if text and href and text not in seen:
+                seen[str(text)[:120]] = str(href)
+        return list(seen.items())[:200]
+
+    def _find_link(self, page: Any, base_url: str, link_text: str) -> str:
+        links = self._links(page)
+        wanted = link_text.casefold().strip()
+        match = next((h for t, h in links if t.casefold() == wanted), None) or next(
+            (h for t, h in links if wanted in t.casefold()), None
+        )
+        if match is None:
+            raise BrowserAccessError(f"No link with the text {link_text!r} on that page.")
+        target = urljoin(base_url, match)
+        parsed = urlsplit(target)
+        if parsed.scheme not in {"http", "https"}:
+            raise BrowserAccessError("That link is not an HTTP or HTTPS page.")
+        if (parsed.hostname or "").casefold() != (urlsplit(base_url).hostname or "").casefold():
+            raise BrowserAccessError(
+                "That link goes to another site; only links on the same site can be followed."
+            )
+        return target
 
     def _check_public(self, url: str) -> None:
         """Refuse hosts that resolve to loopback, private or link-local addresses."""
@@ -192,6 +250,22 @@ def register_browser_tool(registry: ToolRegistry, service: BrowserService) -> No
             risk=RiskLevel.READ_ONLY,
             handler=read_page,
             timeout_seconds=60.0,
+            goal_bound_fields=("url",),
+        )
+    )
+
+    def follow(arguments: BaseModel) -> dict[str, Any]:
+        data = service.follow_link(FollowLinkArguments.model_validate(arguments))
+        return {**data, "untrusted_content": True}
+
+    registry.register(
+        ToolDefinition(
+            name="browser.follow_link",
+            description="Open a page from the request, then follow one same-site link by its text.",
+            input_model=FollowLinkArguments,
+            risk=RiskLevel.READ_ONLY,
+            handler=follow,
+            timeout_seconds=90.0,
             goal_bound_fields=("url",),
         )
     )

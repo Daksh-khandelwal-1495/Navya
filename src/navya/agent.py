@@ -177,6 +177,10 @@ class _Memory:
             self.files = [str(f) for f in data.get("files", [])]
         elif call.name == "workspace.create_text_file" and data.get("path"):
             self.files = sorted({*self.files, str(data["path"])})
+        elif call.name == "workspace.copy_file":
+            self.files = sorted({*self.files, str(data["to"])})
+        elif call.name == "workspace.move_file":
+            self.files = sorted({*self.files, str(data["to"])} - {str(data["moved"])})
         elif call.name == "desktop.inspect_window":
             title = str(call.arguments.get("window_title", ""))
             self.controls[title] = [
@@ -193,6 +197,8 @@ class _Memory:
         result: Constraints = {}
         if self.files:
             result["workspace.read_text_file"] = {"relative_path": {"enum": self.files}}
+            for tool in ("workspace.copy_file", "workspace.move_file"):
+                result[tool] = {"source": {"enum": self.files}}
         titles = sorted(self.controls)
         names = sorted({n for names in self.controls.values() for n in names})
         window = {"window_title": {"enum": titles}} if titles else {}
@@ -366,7 +372,7 @@ class Agent:
                 execute([ToolCall(name=name, arguments=arguments, expected_outcome="Observe.")],
                         "harness")
 
-        if skill.name == "files":
+        if "files" in skill.name.split("+"):
             look("workspace.list_files", {})
 
         ran: set[str] = set()

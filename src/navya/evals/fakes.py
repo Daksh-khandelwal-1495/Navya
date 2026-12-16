@@ -31,14 +31,30 @@ def _show(value: float) -> str:
     return str(int(value)) if value == int(value) else f"{value:g}"
 
 
-class FakeCalculator:
-    """A desktop backend whose only app is a Windows-like Calculator."""
+_NOTEPAD, _PAINT = 300, 400
+_APPS = {
+    "calc.exe": WindowInfo(_CALC, "Calculator", "CalculatorApp.exe"),
+    "notepad.exe": WindowInfo(_NOTEPAD, "Untitled - Notepad", "Notepad.exe"),
+    "mspaint.exe": WindowInfo(_PAINT, "Untitled - Paint", "mspaint.exe"),
+}
+_CALC_BUTTONS = [*_DIGITS, *_OPERATORS, "Equals", "Clear"]
+_NOTEPAD_CONTROLS = [("Text editor", "Edit"), ("File", "MenuItem"), ("Edit", "MenuItem"),
+                     ("View", "MenuItem")]
+_PAINT_TOOLS = ["Pencil", "Fill", "Text", "Brushes", "Shapes", "Black", "Red", "Blue"]
+
+
+class FakeDesktop:
+    """A desktop backend with a Windows-like Calculator, Notepad and Paint."""
 
     def __init__(self) -> None:
         self.shell = WindowInfo(100, "Windows PowerShell", "powershell.exe")
         self._windows = [self.shell]
         self.front: WindowInfo | None = self.shell
         self.clicks: list[str] = []
+        self.launches: list[str] = []
+        self.opened_folders: list[Path] = []
+        self.notepad_text = ""
+        self.paint_tool = ""
         self._reset()
 
     def _reset(self) -> None:
@@ -49,9 +65,13 @@ class FakeCalculator:
 
     # DesktopBackend -----------------------------------------------------
     def launch(self, executable: str) -> None:
-        if executable == "calc.exe" and all(w.handle != _CALC for w in self._windows):
-            self._windows.append(WindowInfo(_CALC, "Calculator", "CalculatorApp.exe"))
-        self.front = next((w for w in self._windows if w.handle == _CALC), self.front)
+        window = _APPS.get(executable)
+        if window is None:
+            raise RuntimeError(f"cannot start {executable}")
+        self.launches.append(executable)
+        if window not in self._windows:
+            self._windows.append(window)
+        self.front = window
 
     def windows(self) -> list[WindowInfo]:
         return list(self._windows)
@@ -63,17 +83,27 @@ class FakeCalculator:
         self.front = next((w for w in self._windows if w.handle == handle), self.front)
 
     def list_controls(self, handle: int) -> list[dict[str, str]]:
-        if handle != _CALC:
-            return []
-        buttons = [*_DIGITS, *_OPERATORS, "Equals", "Clear"]
-        return [{"name": f"Display is {self.display}", "control_type": "Text"}] + [
-            {"name": name, "control_type": "Button"} for name in buttons
-        ]
+        if handle == _CALC:
+            return [{"name": f"Display is {self.display}", "control_type": "Text"}] + [
+                {"name": name, "control_type": "Button"} for name in _CALC_BUTTONS
+            ]
+        if handle == _NOTEPAD:
+            return [{"name": n, "control_type": t} for n, t in _NOTEPAD_CONTROLS]
+        if handle == _PAINT:
+            return [{"name": n, "control_type": "Button"} for n in _PAINT_TOOLS]
+        return []
 
     def click(self, handle: int, control_name: str) -> None:
-        if handle != _CALC or control_name not in [*_DIGITS, *_OPERATORS, "Equals", "Clear"]:
+        names = [c["name"] for c in self.list_controls(handle)]
+        if control_name not in names or control_name.startswith("Display"):
             raise DesktopAccessError(f"No control named {control_name!r} in that window.")
         self.clicks.append(control_name)
+        if handle == _PAINT:
+            self.paint_tool = control_name
+        elif handle == _CALC:
+            self._press(control_name)
+
+    def _press(self, control_name: str) -> None:
         if control_name in _DIGITS:
             digit = _DIGITS[control_name]
             self.display = digit if self._fresh or self.display == "0" else self.display + digit
@@ -92,12 +122,24 @@ class FakeCalculator:
             self._reset()
 
     def type_text(self, handle: int, control_name: str, text: str) -> None:
+        if handle == _NOTEPAD and control_name == "Text editor":
+            self.notepad_text += text
+            return
         raise DesktopAccessError("This control does not accept typed text.")
 
 
+FakeCalculator = FakeDesktop
+
+
 class _Locator:
-    def __init__(self, text: str = "", texts: list[str] | None = None) -> None:
-        self._text, self._texts = text, texts or []
+    def __init__(
+        self, text: str = "", texts: list[str] | None = None,
+        links: list[tuple[str, str]] | None = None,
+    ) -> None:
+        self._text, self._texts, self._links = text, texts or [], links or []
+
+    def evaluate_all(self, _script: str) -> list[list[str]]:
+        return [[text, href] for text, href in self._links]
 
     def inner_text(self) -> str:
         return self._text
@@ -106,29 +148,35 @@ class _Locator:
         return self._texts
 
 
+Page = tuple[Any, ...]  # (title, headings, body) or (title, headings, body, [(text, href)])
+
+
 class _Page:
-    def __init__(self, pages: dict[str, tuple[str, list[str], str]]) -> None:
-        self.pages, self.url = pages, ""
+    def __init__(self, pages: dict[str, Page], visited: list[str]) -> None:
+        self.pages, self.url, self.visited = pages, "", visited
 
     def goto(self, url: str, wait_until: str) -> None:
+        self.visited.append(url)
         if url not in self.pages:
             raise RuntimeError(f"404 Not Found: {url}")
         self.url = url
 
     def title(self) -> str:
-        return self.pages[self.url][0]
+        return str(self.pages[self.url][0])
 
     def locator(self, selector: str) -> _Locator:
-        _title, headings, body = self.pages[self.url]
-        return _Locator(text=body) if selector == "body" else _Locator(texts=headings)
+        page = self.pages[self.url]
+        if selector == "a":
+            return _Locator(links=list(page[3]) if len(page) > 3 else [])
+        return _Locator(text=page[2]) if selector == "body" else _Locator(texts=page[1])
 
 
 class _Context:
-    def __init__(self, pages: dict[str, tuple[str, list[str], str]]) -> None:
-        self._pages = pages
+    def __init__(self, pages: dict[str, Page], visited: list[str]) -> None:
+        self._pages, self._visited = pages, visited
 
     def new_page(self) -> _Page:
-        return _Page(self._pages)
+        return _Page(self._pages, self._visited)
 
     def close(self) -> None:
         return None
@@ -137,12 +185,13 @@ class _Context:
 class FakeWeb(AbstractContextManager["FakeWeb"]):
     """Stands in for Playwright: serves a fixed set of pages."""
 
-    def __init__(self, pages: dict[str, tuple[str, list[str], str]]) -> None:
+    def __init__(self, pages: dict[str, Page]) -> None:
         self.chromium = self
         self._pages = pages
+        self.visited: list[str] = []
 
     def launch_persistent_context(self, **_kwargs: Any) -> _Context:
-        return _Context(self._pages)
+        return _Context(self._pages, self.visited)
 
     def __exit__(
         self, kind: type[BaseException] | None, error: BaseException | None, tb: TracebackType | None

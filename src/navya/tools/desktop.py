@@ -18,11 +18,13 @@ from navya.schemas import RiskLevel
 DEFAULT_APP_ALLOWLIST: dict[str, str] = {
     "notepad": "notepad.exe",
     "calculator": "calc.exe",
+    "paint": "mspaint.exe",
 }
 # Processes allowed to own each app's window; a title alone proves nothing.
 APP_PROCESSES: dict[str, frozenset[str]] = {
     "notepad": frozenset({"notepad.exe"}),
     "calculator": frozenset({"calculatorapp.exe", "applicationframehost.exe", "calc.exe"}),
+    "paint": frozenset({"mspaint.exe"}),
 }
 _SHARED_HOST = "applicationframehost.exe"  # hosts every UWP app, so title must be exact
 # Keypad characters and the button names Windows apps use for them.

@@ -13,7 +13,20 @@ def describe_data(data: dict[str, Any]) -> str:
     """The useful part of a tool's data as one short piece of text."""
 
     if "files" in data:
-        return "files: " + (", ".join(data["files"]) or "no files yet")
+        text = "files: " + (", ".join(data["files"]) or "no files yet")
+        if data.get("folders"):
+            text += "; folders: " + ", ".join(data["folders"])
+        return text
+    if "matches" in data:
+        found = [f"{m['path']} line {m['line']}: {m['text']}" for m in data["matches"]]
+        return "matches: " + ("; ".join(found) if found else "none")
+    if "copied" in data or "moved" in data:
+        verb = "copied" if "copied" in data else "moved"
+        return f"{verb} {data[verb]} to {data['to']}"
+    if "folder" in data:
+        return f"created folder {data['folder']}"
+    if "opened" in data:
+        return f"showing folder {data['opened']} in File Explorer"
     if "controls" in data:
         names = [str(c["name"]) for c in data["controls"]]
         shown = [n for n in names if n.lower().startswith("display")]
@@ -22,7 +35,9 @@ def describe_data(data: dict[str, Any]) -> str:
     if "title" in data and "headings" in data:
         headings = "; ".join(str(h) for h in data["headings"][:15])
         text = str(data.get("visible_text", ""))[:800]
-        return f"title: {data['title']}\nheadings: {headings}\ntext: {text}"
+        links = "; ".join(str(link) for link in data.get("links", [])[:30])
+        return (f"url: {data.get('url', '')}\ntitle: {data['title']}\nheadings: {headings}\n"
+                f"links: {links or 'none'}\ntext: {text}")
     for key in ("content", "text", "utc", "title", "path", "clicked", "typed_into"):
         if key in data:
             return f"{key}: {str(data[key])[:_LIMIT]}"

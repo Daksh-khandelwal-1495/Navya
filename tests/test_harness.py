@@ -119,7 +119,7 @@ def test_router_is_pluggable(tmp_path: Path) -> None:
     model = Recorder(turn(answer="x"))
     controller, infos, _ = build(tmp_path)
     Agent(model, controller, infos, router=AlwaysWeb()).run("What time is it?")
-    assert offered(model.calls[0][2]) == {"browser.read_page"}
+    assert offered(model.calls[0][2]) == {"browser.read_page", "browser.follow_link"}
 
 
 def test_click_sequence_clicks_in_order_on_the_approved_window() -> None:

@@ -29,7 +29,7 @@ def test_create_read_and_list_a_new_text_file(workspace: WorkspaceService) -> No
     )
 
     assert created == {"path": "meeting_notes.txt", "bytes_written": 17}
-    assert workspace.list_files() == {"files": ["meeting_notes.txt"]}
+    assert workspace.list_files() == {"files": ["meeting_notes.txt"], "folders": []}
     assert workspace.read_text_file(
         ReadTextFileArguments(relative_path="meeting_notes.txt")
     ) == {
@@ -110,6 +110,10 @@ def test_workspace_tools_register_with_typed_names(workspace: WorkspaceService) 
         "workspace.list_files",
         "workspace.read_text_file",
         "workspace.create_text_file",
+        "workspace.search_text",
+        "workspace.create_folder",
+        "workspace.copy_file",
+        "workspace.move_file",
     )
     assert isinstance(
         registry.validate_arguments("workspace.list_files", {}), ListFilesArguments
@@ -133,4 +137,4 @@ def test_controller_runs_workspace_list_as_read_only(
     result = TaskController(settings, registry, policy, audit).run(plan)
 
     assert result.state is TaskState.COMPLETED
-    assert result.results[0].data == {"files": []}
+    assert result.results[0].data == {"files": [], "folders": []}

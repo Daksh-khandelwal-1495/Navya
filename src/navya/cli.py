@@ -37,7 +37,11 @@ from navya.tools.screenshot import (
 )
 from navya.tools.system import register_policy_tools, register_system_tools
 from navya.tools.window import register_window_tool
-from navya.tools.workspace import WorkspaceService, register_workspace_tools
+from navya.tools.workspace import (
+    WorkspaceService,
+    register_folder_opener,
+    register_workspace_tools,
+)
 from navya.voice import VoiceError, listen_once
 
 app = typer.Typer(
@@ -83,7 +87,9 @@ def build_controller(
     register_ocr_tool(registry)
     register_desktop_tools(registry, DesktopService(PywinautoBackend()))
     assert settings.workspace_root is not None
-    register_workspace_tools(registry, WorkspaceService(settings.workspace_root))
+    files = WorkspaceService(settings.workspace_root)
+    register_workspace_tools(registry, files)
+    register_folder_opener(registry, files)
     register_screenshot_tool(registry, ScreenshotService(settings.data_dir / "screenshots"))
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
     return TaskController(
@@ -536,6 +542,9 @@ def eval_command(
     repeat: Annotated[int, typer.Option("--repeat", min=1, max=10)] = 1,
     task: Annotated[list[str] | None, typer.Option("--task", help="Run only these tasks.")] = None,
     label: Annotated[str, typer.Option("--label", help="Name for the saved report.")] = "",
+    skill: Annotated[
+        list[str] | None, typer.Option("--skill", help="Only tasks of this kind, e.g. app, web.")
+    ] = None,
 ) -> None:
     """Score the AI agent on fixed tasks against simulated apps (changes nothing real)."""
 
@@ -545,7 +554,10 @@ def eval_command(
     from navya.evals.runner import run_suite, save
     from navya.evals.tasks import TASKS
 
-    chosen = [t for t in TASKS if not task or t.name in task]
+    chosen = [
+        t for t in TASKS
+        if (not task or t.name in task) and (not skill or t.skill in skill)
+    ]
     if not chosen:
         raise typer.BadParameter(f"Unknown task. Choose from: {', '.join(t.name for t in TASKS)}")
     infos: list[ToolInfo] = []

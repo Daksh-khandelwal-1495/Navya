@@ -1,0 +1,162 @@
+"""Run eval tasks in throwaway sandboxes and report what happened."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+from navya.agent import Agent, Model
+from navya.audit import AuditLogger
+from navya.config import Settings
+from navya.controller import TaskController
+from navya.evals.fakes import FakeCalculator, FakeImage, FakeWeb
+from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_TEXT, Env, EvalTask
+from navya.planners.model import ToolInfo
+from navya.policy import PolicyEngine
+from navya.registry import ToolRegistry
+from navya.tools.browser import BrowserService, register_browser_tool
+from navya.tools.desktop import DesktopService, register_desktop_tools
+from navya.tools.ocr import register_ocr_tool
+from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
+from navya.tools.system import register_policy_tools, register_system_tools
+from navya.tools.window import register_window_tool
+from navya.tools.workspace import WorkspaceService, register_workspace_tools
+
+
+class TracingModel:
+    """Records every request and reply so failures can be diagnosed."""
+
+    def __init__(self, model: Model) -> None:
+        self.model = model
+        self.trace: list[dict[str, Any]] = []
+
+    def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
+        started = time.monotonic()
+        reply = self.model.complete(system, user, schema=schema)
+        self.trace.append(
+            {"user": user, "reply": reply, "seconds": round(time.monotonic() - started, 2)}
+        )
+        return reply
+
+
+@dataclass
+class TaskReport:
+    name: str
+    skill: str
+    passed: bool
+    reason: str
+    state: str
+    answer: str
+    tools: list[str]
+    model_calls: int
+    seconds: float
+    trace: list[dict[str, Any]] = field(default_factory=list)
+
+
+def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
+    """A live-mode runtime wired entirely to fakes inside ``root``."""
+
+    from navya.cli import tool_infos
+
+    workspace = root / "workspace"
+    workspace.mkdir(parents=True)
+    for name, text in FILES.items():
+        (workspace / name).write_text(text, encoding="utf-8")
+    desktop = FakeCalculator()
+    env = Env(workspace=workspace, desktop=desktop)
+    registry = ToolRegistry()
+    register_system_tools(registry, now=lambda: datetime.fromisoformat(NOW))
+    register_policy_tools(registry)
+    register_workspace_tools(registry, WorkspaceService(workspace))
+    register_screenshot_tool(registry, ScreenshotService(root / "shots", capture_image=FakeImage))
+    register_window_tool(registry, title_provider=lambda: desktop.front.title if desktop.front else None)
+    register_ocr_tool(registry, capture=lambda: None, recognize=lambda _image: SCREEN_TEXT)
+    register_browser_tool(
+        registry,
+        BrowserService(
+            root / "profile",
+            playwright_factory=lambda: cast(Any, FakeWeb(PAGES)),
+            resolver=lambda _host: ["93.184.216.34"],
+        ),
+    )
+    register_desktop_tools(registry, DesktopService(desktop, is_admin=lambda: False))
+    settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
+
+    def approve(request: Any) -> bool:
+        env.approvals.append(request.tool_name)
+        return True
+
+    controller = TaskController(
+        settings,
+        registry,
+        PolicyEngine(),
+        AuditLogger(root / "data" / "audit.jsonl"),
+        approver=approve,
+        observer=lambda _message: None,
+    )
+    return controller, tool_infos(registry), env
+
+
+def run_task(task: EvalTask, model: Model, root: Path) -> TaskReport:
+    """Run one task in a fresh sandbox under ``root``."""
+
+    root.mkdir(parents=True, exist_ok=True)
+    controller, infos, env = build(root)
+    traced = TracingModel(model)
+    started = time.monotonic()
+    try:
+        outcome = Agent(traced, controller, infos).run(task.goal)
+        answer, state = outcome.answer, outcome.state.value
+        tools = [r.tool_name for r in outcome.results]
+        reason = task.check(env, answer)
+        if reason is None and task.skill != "policy" and state != "completed":
+            reason = f"task ended {state}: {outcome.error}"
+    except Exception as exc:  # noqa: BLE001 - one broken task must not stop the suite.
+        answer, state, tools, reason = "", "crashed", [], f"{type(exc).__name__}: {exc}"
+    return TaskReport(
+        name=task.name,
+        skill=task.skill,
+        passed=reason is None,
+        reason=reason or "",
+        state=state,
+        answer=answer,
+        tools=tools,
+        model_calls=len(traced.trace),
+        seconds=round(time.monotonic() - started, 1),
+        trace=traced.trace,
+    )
+
+
+def run_suite(
+    model: Model,
+    tasks: list[EvalTask],
+    workdir: Path,
+    repeat: int = 1,
+    on_report: Any = None,
+) -> list[TaskReport]:
+    """Run every task ``repeat`` times, each in its own sandbox."""
+
+    reports: list[TaskReport] = []
+    for round_number in range(repeat):
+        for task in tasks:
+            report = run_task(task, model, workdir / f"{round_number}-{task.name}")
+            reports.append(report)
+            if on_report is not None:
+                on_report(report)
+    return reports
+
+
+def save(reports: list[TaskReport], path: Path, label: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    passed = sum(r.passed for r in reports)
+    payload = {
+        "label": label,
+        "passed": passed,
+        "total": len(reports),
+        "reports": [asdict(r) for r in reports],
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

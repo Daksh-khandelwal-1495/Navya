@@ -528,3 +528,46 @@ def ui() -> None:
     from navya.ui.app import main
 
     main()
+
+
+@app.command("eval")
+def eval_command(
+    model: Annotated[str, typer.Option("--model", help="ollama (local) or cloud.")] = "ollama",
+    repeat: Annotated[int, typer.Option("--repeat", min=1, max=10)] = 1,
+    task: Annotated[list[str] | None, typer.Option("--task", help="Run only these tasks.")] = None,
+    label: Annotated[str, typer.Option("--label", help="Name for the saved report.")] = "",
+) -> None:
+    """Score the AI agent on fixed tasks against simulated apps (changes nothing real)."""
+
+    import tempfile
+    from datetime import UTC, datetime
+
+    from navya.evals.runner import run_suite, save
+    from navya.evals.tasks import TASKS
+
+    chosen = [t for t in TASKS if not task or t.name in task]
+    if not chosen:
+        raise typer.BadParameter(f"Unknown task. Choose from: {', '.join(t.name for t in TASKS)}")
+    infos: list[ToolInfo] = []
+    try:
+        engine = make_model(model, infos)
+    except PlanningError as exc:
+        console.print(f"Agent unavailable: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+
+    def show(report: Any) -> None:
+        mark = "PASS" if report.passed else "FAIL"
+        console.print(
+            f"{mark}  {report.name:<22} {report.seconds:>6.1f}s  {report.model_calls} calls"
+            + (f"  - {report.reason}" if report.reason else ""),
+            markup=False,
+            soft_wrap=True,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="navya-eval-") as work:
+        reports = run_suite(engine, chosen, Path(work), repeat=repeat, on_report=show)
+    passed = sum(r.passed for r in reports)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = Settings.default().data_dir / "evals" / f"{stamp}{'-' + label if label else ''}.json"
+    save(reports, path, label)
+    console.print(f"Passed {passed}/{len(reports)}. Report: {path}", markup=False, soft_wrap=True)

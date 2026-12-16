@@ -164,3 +164,62 @@ def test_every_button_is_fully_visible(root, tmp_path: Path, size: str) -> None:
     ):
         assert button.winfo_width() >= button.winfo_reqwidth(), button.cget("text")
         assert button.winfo_rootx() + button.winfo_width() <= right_edge, button.cget("text")
+
+
+def test_history_sidebar_lists_runs_and_refills_the_task(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.goal.insert("1.0", "List the files in my workspace")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    rows = ui.history.get_children()
+    assert len(rows) == 1
+    assert "List the files" in ui.history.item(rows[0], "values")[1]
+    ui.goal.delete("1.0", "end")
+    ui.history.selection_set(rows[0])
+    ui.history.event_generate("<<TreeviewSelect>>")
+    root.update()
+    assert ui.goal.get("1.0", "end").strip() == "List the files in my workspace"
+
+
+def test_example_prompts_fill_the_task_box(root, tmp_path: Path) -> None:
+    from navya.ui.app import EXAMPLES, NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.example_buttons[1].invoke()
+    assert ui.goal.get("1.0", "end").strip() == EXAMPLES[1][1]
+
+
+def test_activity_marks_done_skipped_and_failed_steps(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.goal.insert("1.0", "List the files in my workspace and create a file named a.txt with text: hi")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    log = ui.log.get("1.0", "end")
+    assert "✓ workspace.list_files" in log
+    assert "– workspace.create_text_file: not done (dry run)" in log
+
+
+def test_ai_status_is_shown(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "Local AI: qwen2.5:3b ready")
+    pump(root, lambda: "qwen2.5:3b" in ui.ai_label.cget("text"))
+
+
+def test_sidebar_hides_in_a_narrow_window(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    root.attributes("-alpha", 0.0)
+    root.deiconify()
+    root.geometry("1100x700")
+    root.update()
+    assert ui.sidebar.winfo_ismapped()
+    root.geometry("720x600")
+    root.update()
+    root.update()
+    assert not ui.sidebar.winfo_ismapped()

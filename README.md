@@ -46,7 +46,7 @@ Everything starts in **dry-run mode**: read-only tools run, anything that writes
 navya ui
 ```
 
-Type a task (or press **Speak** and check the transcript), choose simple commands or an AI agent, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
+Type a task, pick one from **Try**, reuse one from **Recent tasks**, or press **Speak** and check the transcript. Choose Simple, Local AI or Cloud AI, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
 
 Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.
 
@@ -96,6 +96,24 @@ navya agent "..." --model cloud
 
 `run` plans once. `agent` loops: the model sees each result, chooses the next step and writes an answer. Both pass through the same policy, approval and audit gates.
 
+## How the agent harness works
+
+The model only proposes; the harness decides what it sees and what it may do.
+
+1. **Route:** a router picks one skill (files, web, app, screen, time) from the request and offers only that skill's tools plus a short playbook. The default router uses keywords. A small decision model can replace it by implementing `navya.skills.Router`.
+2. **Observe for the model:** the harness lists workspace files before a files task and shows an app's window after opening it or pressing buttons.
+3. **Constrain:** arguments are limited to file names and control names actually observed, and click tools stay hidden until a window has been seen.
+4. **Fit tools to the model:** `desktop.enter_on_keypad` takes `12*3=` and presses the matching buttons, because small models write expressions well but spell button names badly.
+5. **Stop loops:** repeated steps or an exhausted step budget force a final answer instead of wandering.
+
+### Measuring it
+
+```powershell
+navya eval --repeat 2 --label my-change
+```
+
+This runs 11 fixed tasks against a simulated Calculator, web pages, screen and workspace (nothing real is touched) and saves every prompt and reply to `data/evals/`. Results with `qwen2.5:3b` on a GTX 1650: 8/11 before the harness work, 22/22 over two runs after it.
+
 ## Safety controls
 
 - `navya stop` (from another terminal in the same folder) or Ctrl+C cancels the running task.
@@ -115,7 +133,7 @@ navya agent "..." --model cloud
 - The `rules` planner recognises a limited set of phrasings; supply a full URL for browser tasks.
 - The agent has been tried with `qwen2.5:3b` on simple one or two step tasks (about 15 s each on a GTX 1650). A small model can pick unneeded tools or misstate results, so check its answer against the listed steps. The cloud adapter has never run against the real service.
 - No vision: the model never sees screenshot images, only OCR text when it asks.
-- With `qwen2.5:3b` the agent can read files and web pages, but it does not reliably complete multi-step app control such as operating Calculator.
+- With `qwen2.5:3b` the agent completed Calculator arithmetic on the real app (12 × 3, 7 + 5), but app control beyond the keypad is barely tested.
 - Desktop click has been verified on the real Windows Calculator; typing has only been tested with a fake backend.
 - Click and type bring the approved window to the front first, and refuse if two windows match the title.
 

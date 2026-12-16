@@ -101,7 +101,8 @@ class UiSession:
             plan, result
         )
         for item in result.results:
-            self.emit(describe(item), "result" if item.success else "error")
+            kind = "skipped" if item.skipped else "result" if item.success else "error"
+            self.emit(describe(item), kind)
         if answer and not any(r.skipped for r in result.results):
             self.emit(f"Model's answer (unverified): {scrub(answer)}", "answer")
         if result.error:

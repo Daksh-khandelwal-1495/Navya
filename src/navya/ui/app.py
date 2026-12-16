@@ -1,7 +1,8 @@
-"""Tkinter window: task box, live switch, controls, approvals and activity log."""
+"""Navya desktop window: Windows 11 styling, task history, approvals and activity."""
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -9,15 +10,54 @@ import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import Any, cast
 
 from navya.approvals import ApprovalRequest
+from navya.config import Settings
+from navya.history import TaskHistory
 from navya.ui.session import MODES, UiSession
 from navya.voice import listen_once
 
-BG, PANEL, TEXT, MUTED = "#0f1419", "#1a2129", "#e6edf3", "#8b98a5"
-ACCENT, OK, WARN, BAD = "#4c8dff", "#3fb950", "#e3a008", "#f85149"
+BG, SURFACE, CARD, TEXT, MUTED = "#1c1c1c", "#232323", "#2b2b2b", "#f3f3f3", "#9d9d9d"
+ACCENT, OK, WARN, BAD = "#57c8ff", "#6ccb5f", "#fce100", "#ff99a4"
 FONT = "Segoe UI"
+MODE_LABELS = ("Simple", "Local AI", "Cloud AI")
+EXAMPLES = (
+    ("Files", "What files are in my workspace?"),
+    ("Web page", "Read https://docs.python.org/3/ and tell me the page title"),
+    ("Calculator", "Use the calculator to multiply 12 by 3 and tell me the result"),
+    ("Screen", "What does my screen say?"),
+)
+STATE_ICON = {"completed": "✓", "failed": "✕", "cancelled": "■", "needs_user_input": "…"}
+MARKS = {"step": "  ○ ", "result": "  ✓ ", "skipped": "  – ", "error": "  ✕ ", "warning": "  ! "}
+
+
+def default_ai_status() -> str:
+    """A one-line summary of whether the local model is usable."""
+
+    from navya.cli import ollama_models
+
+    model = os.environ.get("NAVYA_OLLAMA_MODEL")
+    models = ollama_models()
+    if models is None:
+        return "Local AI: Ollama not running"
+    if not model:
+        return "Local AI: no model chosen"
+    ready = any(m == model or m.startswith(model + ":") for m in models)
+    return f"Local AI: {model} {'ready' if ready else 'not downloaded'}"
+
+
+def _dark_title_bar(window: tk.Misc) -> None:
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    window.update_idletasks()
+    hwnd = ctypes.windll.user32.GetParent(window.winfo_id())  # type: ignore[attr-defined,unused-ignore]
+    value = ctypes.c_int(1)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(  # type: ignore[attr-defined,unused-ignore]
+        hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
+    )
 
 
 class NavyaApp:
@@ -30,6 +70,7 @@ class NavyaApp:
         confirm: Callable[[str, str], bool] | None = None,
         approval_dialog: Callable[[ApprovalRequest], bool] | None = None,
         listen: Callable[[], str] = listen_once,
+        ai_status: Callable[[], str] = default_ai_status,
     ) -> None:
         self.root = root
         self.listen = listen
@@ -41,108 +82,197 @@ class NavyaApp:
             self._approve_from_worker,
             base_dir,
         )
+        settings = Settings.default(base_dir)
+        self._history_store = TaskHistory(
+            settings.data_dir / "history.db", settings.history_retention_days
+        )
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=MODES[0])
         self.status = tk.StringVar(root, value="Ready.")
         self._busy = False
+        self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self._build()
+        self._refresh_history()
+        threading.Thread(
+            target=lambda: self._events.put(("ai", ai_status())), daemon=True
+        ).start()
         self._poll()
 
     # ----- layout -------------------------------------------------------
     def _build(self) -> None:
         root = self.root
-        root.title("Navya")
-        scale = max(1.0, root.winfo_fpixels("1i") / 96)
-        root.geometry(f"{int(820 * scale)}x{int(600 * scale)}")
-        root.minsize(700, 480)
-        root.configure(bg=BG)
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure(".", background=BG, foreground=TEXT, font=(FONT, 10))
-        style.configure("TButton", background=PANEL, padding=(14, 7), borderwidth=0)
-        style.map("TButton", background=[("active", "#26303b"), ("disabled", BG)],
-                  foreground=[("disabled", MUTED)])
-        style.configure("Run.TButton", background=ACCENT, foreground="white")
-        style.map("Run.TButton", background=[("active", "#3a7bec"), ("disabled", PANEL)])
-        style.configure("TCheckbutton", background=BG)
-        style.map("TCheckbutton", background=[("active", BG)])
-        style.configure("TCombobox", fieldbackground=PANEL, background=PANEL, arrowcolor=TEXT)
-        style.map("TCombobox", fieldbackground=[("readonly", PANEL)],
-                  foreground=[("readonly", TEXT)])
+        import sv_ttk
 
-        header = tk.Frame(root, bg=BG)
-        header.pack(fill="x", padx=20, pady=(16, 8))
-        tk.Label(header, text="Navya", bg=BG, fg=TEXT, font=(FONT, 20, "bold")).pack(side="left")
-        tk.Label(header, text="local desktop agent", bg=BG, fg=MUTED, font=(FONT, 10)).pack(
+        # The theme belongs to the Tk interpreter, which a Toplevel shares.
+        sv_ttk.set_theme("dark", cast(tk.Tk, root.nametowidget(".")))
+        style = ttk.Style(root)
+        style.configure("Muted.TLabel", foreground=MUTED)
+        style.configure("Title.TLabel", font=(FONT, 20, "bold"))
+        style.configure("Section.TLabel", foreground=MUTED, font=(FONT, 9, "bold"))
+        style.configure("Treeview", rowheight=int(30 * self._scale))
+        root.title("Navya")
+        root.geometry(f"{int(1080 * self._scale)}x{int(700 * self._scale)}")
+        root.minsize(int(640 * self._scale), int(480 * self._scale))
+        root.configure(bg=BG)
+        root.columnconfigure(1, weight=1)
+        root.rowconfigure(1, weight=1)
+
+        header = ttk.Frame(root, padding=(20, 14, 20, 6))
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
+        ttk.Label(header, text="Navya", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="local desktop agent", style="Muted.TLabel").pack(
             side="left", padx=10, pady=(8, 0))
         self.badge = tk.Label(header, font=(FONT, 9, "bold"), padx=12, pady=4)
         self.badge.pack(side="right")
+        self.ai_label = ttk.Label(header, text="Local AI: checking...", style="Muted.TLabel")
+        self.ai_label.pack(side="right", padx=16)
         self._show_badge()
 
-        box = tk.Frame(root, bg=BG)
-        box.pack(fill="x", padx=20)
-        self.speak_button = ttk.Button(box, text="Speak", command=self.speak)
-        self.speak_button.pack(side="right", padx=(10, 0), fill="y")
-        self.goal = tk.Text(box, width=1, height=3, bg=PANEL, fg=TEXT, insertbackground=TEXT,
-                            relief="flat", wrap="word", font=(FONT, 12), padx=12, pady=10)
+        self.sidebar = ttk.Frame(root, padding=(20, 8, 0, 12))
+        self._build_sidebar(self.sidebar)
+        main = ttk.Frame(root, padding=(20, 8, 20, 12))
+        main.grid(row=1, column=1, sticky="nsew")
+        self._build_main(main)
+        self._layout(force=True)
+        root.bind("<Configure>", self._on_resize, add="+")
+        try:
+            _dark_title_bar(root)
+        except (OSError, AttributeError, tk.TclError):
+            pass
+
+    def _build_sidebar(self, frame: ttk.Frame) -> None:
+        ttk.Label(frame, text="RECENT TASKS", style="Section.TLabel").pack(anchor="w")
+        self.history = ttk.Treeview(frame, columns=("state", "goal"), show="", height=10,
+                                    selectmode="browse")
+        self.history.column("state", width=int(28 * self._scale), stretch=False, anchor="center")
+        self.history.column("goal", width=int(230 * self._scale))
+        self.history.pack(fill="both", expand=True, pady=(6, 16))
+        self.history.bind("<<TreeviewSelect>>", self._reuse_history)
+        ttk.Label(frame, text="TRY", style="Section.TLabel").pack(anchor="w")
+        self.example_buttons: list[ttk.Button] = []
+        for label, goal in EXAMPLES:
+            button = ttk.Button(frame, text=label, command=self._filler(goal))
+            button.pack(fill="x", pady=(6, 0))
+            self.example_buttons.append(button)
+
+    def _build_main(self, main: ttk.Frame) -> None:
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(4, weight=1)
+
+        box = ttk.Frame(main)
+        box.grid(row=0, column=0, sticky="ew")
+        self.speak_button = ttk.Button(box, text="🎤  Speak", command=self.speak)
+        self.speak_button.pack(side="right", fill="y", padx=(10, 0))
+        self.goal = tk.Text(box, width=1, height=3, bg=CARD, fg=TEXT, insertbackground=TEXT,
+                            relief="flat", wrap="word", font=(FONT, 12), padx=14, pady=12,
+                            highlightthickness=1, highlightbackground=CARD,
+                            highlightcolor=ACCENT)
         self.goal.pack(side="left", fill="x", expand=True)
         self.goal.bind("<Control-Return>", self._on_enter)
 
-        options = tk.Frame(root, bg=BG)
-        options.pack(fill="x", padx=20, pady=(10, 0))
-        ttk.Combobox(options, textvariable=self.mode, values=MODES, state="readonly",
-                     width=24).pack(side="left")
-        self.live_check = ttk.Checkbutton(options, text="Allow real actions", variable=self.live,
-                                          command=self.toggle_live)
-        self.live_check.pack(side="left", padx=16)
+        options = ttk.Frame(main)
+        options.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        for label, value in zip(MODE_LABELS, MODES, strict=True):
+            ttk.Radiobutton(options, text=label, value=value, variable=self.mode,
+                            style="Toggle.TButton").pack(side="left", padx=(0, 4))
+        self.live_check = ttk.Checkbutton(options, text="Allow real actions",
+                                          variable=self.live, command=self.toggle_live,
+                                          style="Switch.TCheckbutton")
+        self.live_check.pack(side="right")
 
-        actions = tk.Frame(root, bg=BG)
-        actions.pack(fill="x", padx=20, pady=10)
-        self.run_button = ttk.Button(actions, text="Run  (Ctrl+Enter)", style="Run.TButton",
+        actions = ttk.Frame(main)
+        actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        self.run_button = ttk.Button(actions, text="▶  Run", style="Accent.TButton",
                                      command=self.start)
         self.run_button.pack(side="left")
-        self.stop_button = ttk.Button(actions, text="Stop", command=self.session.stop,
+        ttk.Label(actions, text="Ctrl+Enter", style="Muted.TLabel").pack(side="left", padx=10)
+        self.stop_button = ttk.Button(actions, text="■  Stop", command=self.session.stop,
                                       state="disabled")
         self.stop_button.pack(side="right")
         self.resume_button = ttk.Button(actions, text="Resume", command=self.session.resume,
                                         state="disabled")
-        self.resume_button.pack(side="right", padx=8)
+        self.resume_button.pack(side="right", padx=6)
         self.pause_button = ttk.Button(actions, text="Pause", command=self.session.pause,
                                        state="disabled")
         self.pause_button.pack(side="right")
 
-        tk.Label(root, textvariable=self.status, bg=BG, fg=MUTED, anchor="w").pack(
-            side="bottom", fill="x", padx=20, pady=8)
-        area = tk.Frame(root, bg=PANEL)
-        area.pack(fill="both", expand=True, padx=20)
-        self.log = tk.Text(area, width=1, height=1, bg=PANEL, fg=TEXT, relief="flat", wrap="word", font=(FONT, 10),
-                           padx=14, pady=12, state="disabled")
+        self.progress = ttk.Progressbar(main, mode="indeterminate")
+        self.progress.grid(row=3, column=0, sticky="ew", pady=(12, 8))
+
+        area = ttk.Frame(main)
+        area.grid(row=4, column=0, sticky="nsew")
+        self.log = tk.Text(area, width=1, height=1, bg=SURFACE, fg=TEXT, relief="flat",
+                           wrap="word", font=(FONT, 10), padx=16, pady=12, state="disabled",
+                           highlightthickness=0, spacing1=2, spacing3=2)
         scroll = ttk.Scrollbar(area, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.log.pack(side="left", fill="both", expand=True)
-        for kind, colour in {"info": MUTED, "step": ACCENT, "result": OK, "warning": WARN,
-                             "error": BAD, "answer": TEXT}.items():
+        for kind, colour in {"info": MUTED, "step": ACCENT, "result": OK, "skipped": WARN,
+                             "warning": WARN, "error": BAD}.items():
             self.log.tag_configure(kind, foreground=colour)
-        self.log.tag_configure("heading", font=(FONT, 11, "bold"), spacing1=10)
-        self._write("Dry run is on: tasks are planned and read-only steps run, but nothing is "
-                    "changed until you allow real actions.", "info")
+        self.log.tag_configure("heading", font=(FONT, 11, "bold"), spacing1=14, spacing3=4)
+        self.log.tag_configure("answer", background=CARD, lmargin1=12, lmargin2=12,
+                               rmargin=12, spacing1=8, spacing3=8, font=(FONT, 11))
+        ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(
+            row=5, column=0, sticky="w", pady=(8, 0))
+        self._write("Dry run is on: read-only steps run, but nothing changes until you turn on "
+                    "“Allow real actions”.", "info")
         self.goal.focus_set()
 
-    def _on_enter(self, _event: object) -> str:
-        self.start()
-        return "break"
+    def _layout(self, force: bool = False) -> None:
+        wide = self.root.winfo_width() >= 900 * self._scale or (
+            force and self.root.winfo_width() <= 1
+        )
+        if wide and not self.sidebar.winfo_manager():
+            self.sidebar.grid(row=1, column=0, sticky="ns")
+        elif not wide and self.sidebar.winfo_manager():
+            self.sidebar.grid_remove()
+
+    def _on_resize(self, event: tk.Event[Any]) -> None:
+        if event.widget is self.root:
+            self._layout()
 
     def _show_badge(self) -> None:
         live = self.live.get()
         self.badge.configure(text="LIVE ACTIONS" if live else "DRY RUN",
-                             bg=BAD if live else PANEL, fg="white" if live else OK)
+                             bg="#c42b1c" if live else CARD, fg="white" if live else OK)
 
     def _write(self, text: str, kind: str) -> None:
+        if kind == "step" and text.startswith("-> "):
+            text = text[3:]
+        if kind == "heading":
+            text = "\n" + text
+        elif kind == "answer":
+            text = text.replace("Model's answer (unverified): ", "Answer (from the model, "
+                                "check against the steps above)\n")
         self.log.configure(state="normal")
-        self.log.insert("end", text + "\n", kind)
+        self.log.insert("end", MARKS.get(kind, "") + text + "\n", kind)
         self.log.configure(state="disabled")
         self.log.see("end")
+
+    def _filler(self, goal: str) -> Callable[[], None]:
+        return lambda: self._fill(goal)
+
+    def _fill(self, goal: str) -> None:
+        self.goal.delete("1.0", "end")
+        self.goal.insert("1.0", goal)
+        self.goal.focus_set()
+
+    def _refresh_history(self) -> None:
+        self.history.delete(*self.history.get_children())
+        for row in self._history_store.recent(30):
+            icon = STATE_ICON.get(row.state, "•")
+            self.history.insert("", "end", values=(icon, row.goal))
+
+    def _reuse_history(self, _event: object) -> None:
+        selected = self.history.selection()
+        if selected:
+            self._fill(str(self.history.item(selected[0], "values")[1]))
+
+    def _on_enter(self, _event: object) -> str:
+        self.start()
+        return "break"
 
     # ----- actions ------------------------------------------------------
     def toggle_live(self) -> None:
@@ -156,10 +286,14 @@ class NavyaApp:
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        for button in (self.run_button, self.speak_button, self.live_check):
-            button.configure(state="disabled" if busy else "normal")
-        for button in (self.pause_button, self.resume_button, self.stop_button):
-            button.configure(state="normal" if busy else "disabled")
+        for widget in (self.run_button, self.speak_button, self.live_check):
+            widget.configure(state="disabled" if busy else "normal")
+        for widget in (self.pause_button, self.resume_button, self.stop_button):
+            widget.configure(state="normal" if busy else "disabled")
+        if busy:
+            self.progress.start(12)
+        else:
+            self.progress.stop()
 
     def start(self) -> None:
         goal = self.goal.get("1.0", "end").strip()
@@ -188,7 +322,7 @@ class NavyaApp:
 
         threading.Thread(target=work, daemon=True).start()
 
-    # ----- worker <-> window -------------------------------------------
+    # ----- approvals ------------------------------------------------------
     def _approve_from_worker(self, request: ApprovalRequest) -> bool:
         answered = threading.Event()
         answer = [False]
@@ -197,34 +331,56 @@ class NavyaApp:
         return answer[0]
 
     def _approval_window(self, request: ApprovalRequest) -> bool:
+        import json
+
         window = tk.Toplevel(self.root, bg=BG)
         window.title("Approve this action?")
         window.transient(self.root)
         window.attributes("-topmost", True)
-        for label, value in (("Action", request.operation), ("Target", request.target),
-                             ("Effect", request.consequence)):
-            tk.Label(window, text=label, bg=BG, fg=MUTED, anchor="w").pack(
-                fill="x", padx=20, pady=(12, 0))
-            tk.Label(window, text=value, bg=BG, fg=TEXT, anchor="w", justify="left",
-                     wraplength=440, font=(FONT, 11)).pack(fill="x", padx=20)
+        body = ttk.Frame(window, padding=22)
+        body.pack(fill="both", expand=True)
+        risk = request.consequence.rsplit("(risk: ", 1)[-1].rstrip(")")
+        effect = request.consequence.rsplit(" (risk: ", 1)[0]
+        ttk.Label(body, text=f"RISK: {risk.replace('_', ' ').upper()}",
+                  style="Section.TLabel").pack(anchor="w")
+        ttk.Label(body, text=request.operation, font=(FONT, 14, "bold")).pack(
+            anchor="w", pady=(2, 10))
+        ttk.Label(body, text=effect, wraplength=int(460 * self._scale)).pack(anchor="w")
+        try:
+            arguments = json.loads(request.target)
+        except ValueError:
+            arguments = {"target": request.target}
+        details = ttk.Frame(body, padding=(0, 12, 0, 0))
+        details.pack(fill="x")
+        for row, (key, value) in enumerate(dict(arguments).items()):
+            ttk.Label(details, text=key.replace("_", " "), style="Muted.TLabel").grid(
+                row=row, column=0, sticky="nw", padx=(0, 16), pady=2)
+            shown = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+            ttk.Label(details, text=shown, wraplength=int(360 * self._scale)).grid(
+                row=row, column=1, sticky="w", pady=2)
         chosen = [False]
 
         def choose(value: bool) -> None:
             chosen[0] = value
             window.destroy()
 
-        row = tk.Frame(window, bg=BG)
-        row.pack(fill="x", padx=20, pady=16)
-        ttk.Button(row, text="Approve once", style="Run.TButton",
+        row_frame = ttk.Frame(body, padding=(0, 18, 0, 0))
+        row_frame.pack(fill="x")
+        ttk.Button(row_frame, text="Approve once", style="Accent.TButton",
                    command=lambda: choose(True)).pack(side="right")
-        deny = ttk.Button(row, text="Deny", command=lambda: choose(False))
+        deny = ttk.Button(row_frame, text="Deny", command=lambda: choose(False))
         deny.pack(side="right", padx=8)
         deny.focus_set()
         window.bind("<Escape>", lambda _e: choose(False))
+        try:
+            _dark_title_bar(window)
+        except (OSError, AttributeError, tk.TclError):
+            pass
         window.grab_set()
         self.root.wait_window(window)
         return chosen[0]
 
+    # ----- worker <-> window -------------------------------------------
     def _poll(self) -> None:
         if not self.root.winfo_exists():
             return
@@ -242,10 +398,12 @@ class NavyaApp:
                 elif kind == "done":
                     self._set_busy(False)
                     self.status.set(f"Finished: {value.replace('_', ' ')}.")
+                    self._refresh_history()
+                elif kind == "ai":
+                    self.ai_label.configure(text=value)
                 elif kind == "heard":
                     self._set_busy(False)
-                    self.goal.delete("1.0", "end")
-                    self.goal.insert("1.0", value)
+                    self._fill(value)
                     self.status.set("Check the text, then press Run.")
                 else:
                     self._set_busy(False)

@@ -223,3 +223,54 @@ def test_worker_thread_pointer_element_frees_com_before_main_gc() -> None:
         with ThreadPoolExecutor(max_workers=1) as pool:
             pool.submit(backend.pointer_element).result(timeout=10)
     gc.collect()
+
+
+def test_inspect_waits_for_ui_change_after_input() -> None:
+    backend = FakeBackend()
+    snapshots = iter([
+        [{"name": "Display is 0", "control_type": "Text"}],
+        [{"name": "Display is 0", "control_type": "Text"}],
+        [{"name": "Display is 0", "control_type": "Text"}],
+        [{"name": "Display is 12", "control_type": "Text"}],
+    ])
+    backend.list_controls = lambda _handle: next(snapshots)  # type: ignore[method-assign]
+    now = [0.0]
+    sleeps: list[float] = []
+
+    def sleep(dt: float) -> None:
+        sleeps.append(dt)
+        now[0] += dt
+
+    service = DesktopService(
+        backend,
+        allowed_apps={"notepad": "notepad.exe"},
+        is_admin=lambda: False,
+        wait_seconds=1.0,
+        change_wait_seconds=0.5,
+        clock=lambda: now[0],
+        sleep=sleep,
+    )
+    assert service.inspect_window("Untitled - Notepad") == [{"name": "Display is 0", "control_type": "Text"}]
+    service.click("Untitled - Notepad", "Text editor")
+    controls = service.inspect_window("Untitled - Notepad")
+    assert controls == [{"name": "Display is 12", "control_type": "Text"}]
+    assert len(sleeps) == 2  # stopped as soon as the tree changed, well before 0.5s
+
+
+def test_inspect_stops_waiting_at_change_budget_if_unchanged() -> None:
+    backend = FakeBackend()
+    now = [0.0]
+    service = DesktopService(
+        backend,
+        allowed_apps={"notepad": "notepad.exe"},
+        is_admin=lambda: False,
+        wait_seconds=1.0,
+        change_wait_seconds=0.15,
+        clock=lambda: now[0],
+        sleep=lambda dt: now.__setitem__(0, now[0] + dt),
+    )
+    service.inspect_window("Untitled - Notepad")
+    service.type_text("Untitled - Notepad", "Text editor", "hi")
+    controls = service.inspect_window("Untitled - Notepad")
+    assert controls == [{"name": "Text editor", "control_type": "Edit"}]
+    assert now[0] >= 0.15

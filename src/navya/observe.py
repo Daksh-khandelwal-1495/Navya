@@ -28,6 +28,10 @@ def describe_data(data: dict[str, Any]) -> str:
         return f"you may now click and type in '{data['window_title']}' until this task ends"
     if "clicked_text" in data:
         return f"clicked text: {data['clicked_text']}"
+    if "clicked_icon" in data:
+        return f"clicked icon: {data['clicked_icon']}"
+    if "box" in data and "target" in data:
+        return f"located icon {data['target']!r} at {data['box']}"
     if "files" in data:
         text = "files: " + (", ".join(data["files"]) or "no files yet")
         if data.get("folders"):

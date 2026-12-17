@@ -31,12 +31,13 @@ _MAX_OBSERVATION_CHARS = 2_000
 _STEPS_PER_TURN = 3  # small turns let the model look before it acts
 _INPUT_TOOLS = {
     "desktop.click", "desktop.click_sequence", "desktop.enter_on_keypad", "desktop.type_text",
-    "desktop.click_text",
+    "desktop.click_text", "desktop.click_icon",
 }
 _DEICTIC = re.compile(r"\b(this|that|here)\b", re.IGNORECASE)
 _TITLED_TOOLS = (
     "desktop.inspect_window", "desktop.click", "desktop.type_text", "desktop.click_sequence",
-    "desktop.enter_on_keypad", "desktop.click_text", "desktop.allow_app_for_task",
+    "desktop.enter_on_keypad", "desktop.click_text", "desktop.find_icon", "desktop.click_icon",
+    "desktop.allow_app_for_task",
 )
 _CORRECTIONS = 2  # extra chances to fix an unusable reply; nothing runs meanwhile
 
@@ -190,6 +191,7 @@ class _Memory:
         self.files: list[str] = []
         self.controls: dict[str, list[str]] = {}
         self.windows: set[str] = set()
+        self.located_icons: list[str] = []
         # Exact URLs from the request, without sentence punctuation stuck to them.
         self.urls = list(dict.fromkeys(
             u.rstrip(".,;:!?)") for u in re.findall(r"https?://[^\s<>\"']+", goal)
@@ -226,6 +228,8 @@ class _Memory:
                              if t and t != "[private window]"}
         elif call.name == "desktop.allow_app_for_task" and data.get("window_title"):
             self.windows.add(str(data["window_title"]))
+        elif call.name == "desktop.find_icon" and data.get("target"):
+            self.located_icons = list(dict.fromkeys([*self.located_icons, str(data["target"])]))
 
     def seen_controls(self) -> bool:
         return any(self.controls.values())
@@ -258,6 +262,8 @@ class _Memory:
             result["desktop.click_sequence"]["control_names"] = {
                 "items": {"type": "string", "enum": names}, "minItems": 1
             }
+        if self.located_icons:
+            result["desktop.click_icon"]["target"] = {"enum": self.located_icons}
         return result
 
 
@@ -312,6 +318,7 @@ class Agent:
         offered = [
             t for t in self._offered(goal, skill)
             if (t.name not in _INPUT_TOOLS or memory.seen_controls())
+            and (t.name != "desktop.click_icon" or memory.located_icons)
             # With a keypad available, button lists only invite dropped digits.
             and not (t.name == "desktop.click_sequence" and memory.keypad_window())
         ] or self._offered(goal, skill)
@@ -354,14 +361,34 @@ class Agent:
         """After acting on an app, the window the model should see next."""
 
         window = ""
+        last_inspected = ""
         for call, item in zip(calls, results, strict=False):
             if not item.success or item.skipped:
                 continue
             if call.name in {"desktop.open_app", "desktop.allow_app_for_task"}:
                 window = str(item.data.get("window_title", ""))
+                last_inspected = ""
             elif call.name in _INPUT_TOOLS:
                 window = str(call.arguments.get("window_title", ""))
+                last_inspected = ""
+            elif call.name == "desktop.inspect_window":
+                last_inspected = str(call.arguments.get("window_title", ""))
+        if window and last_inspected.casefold() == window.casefold():
+            return ""
         return window
+
+    def _needs_observation(self, call: ToolCall, memory: _Memory) -> bool:
+        """Whether the model still needs to inspect the result of this step."""
+
+        if call.name in {"desktop.open_app", "desktop.allow_app_for_task",
+                         "desktop.enter_on_keypad", "desktop.click_sequence"}:
+            return True
+        if call.name == "desktop.click" and memory.keypad_window():
+            return True
+        try:
+            return self.controller.registry.get(call.name).risk is RiskLevel.READ_ONLY
+        except UnknownToolError:
+            return True
 
     def _repeatable(self, name: str) -> bool:
         """Clicking or typing twice is legitimate; re-reading or re-writing is a loop."""
@@ -475,6 +502,13 @@ class Agent:
                 look("browser.read_page", {"url": url})
         if parts[0] == "screen":
             look("screen.read_text", {})
+        if parts[0] == "window":
+            if re.search(
+                r"\b(in front|front window|focused|active window)\b", goal, re.IGNORECASE
+            ):
+                look("desktop.read_window", {"window_title": ""})
+            elif not _DEICTIC.search(goal):
+                look("desktop.list_windows", {})
 
         def unmet() -> list[Any]:
             done = {r.tool_name for r in results if r.success or r.skipped}
@@ -568,6 +602,15 @@ class Agent:
             # A failed step is reported back; a cancel or missing approval ends the task.
             if result.state not in {TaskState.COMPLETED, TaskState.FAILED}:
                 return outcome(result.state, error=result.error or result.results[-1].message)
+            if (
+                turn.done
+                and turn.answer.strip()
+                and result.state is TaskState.COMPLETED
+                and all(r.success and not r.skipped for r in result.results)
+                and not unmet()
+                and not any(self._needs_observation(c, memory) for c in new_calls)
+            ):
+                return finish(turn.answer)
             window = self._window_to_show(new_calls, result.results)
             if window:
                 look("desktop.inspect_window", {"window_title": window})

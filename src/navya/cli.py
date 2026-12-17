@@ -57,7 +57,12 @@ from navya.tools.screenshot import (
     register_screenshot_tool,
 )
 from navya.tools.system import register_policy_tools, register_system_tools
-from navya.tools.vision import DESCRIBE_TOOL, register_vision_tool
+from navya.tools.vision import (
+    DESCRIBE_TOOL,
+    FIND_ICON_TOOL,
+    register_icon_tools,
+    register_vision_tool,
+)
 from navya.tools.window import register_window_tool
 from navya.tools.workspace import (
     WorkspaceService,
@@ -154,7 +159,8 @@ def build_controller(
             vision = None  # cloud not configured: the local OCR tool still works
         if vision is not None:
             register_vision_tool(registry, vision)
-            allowed_external = allowed_external | {DESCRIBE_TOOL}
+            register_icon_tools(registry, desktop, vision)
+            allowed_external = allowed_external | {DESCRIBE_TOOL, FIND_ICON_TOOL}
     packs = enabled_skills(settings, set(registry.names()), base_dir)
     for pack in packs:
         for skill_app in pack.apps:

@@ -89,6 +89,7 @@ class DesktopBackend(Protocol):
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None: ...
     def highlight(self, rect: tuple[int, int, int, int]) -> None: ...
     def click_point(self, x: int, y: int) -> None: ...
+    def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]: ...
     def close_window(self, handle: int) -> None: ...
 
 
@@ -241,6 +242,13 @@ class PywinautoBackend:
 
         mouse.click(coords=(x, y))
 
+    def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]:
+        from navya.privacy import capture_rect_private_safe
+
+        rect = self._uia_call(lambda: self._window(handle).wrapper_object().rectangle())
+        bounds = (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+        return capture_rect_private_safe(bounds), bounds
+
     def close_window(self, handle: int) -> None:
         self._uia_call(lambda: self._window(handle).wrapper_object().close())
 
@@ -328,8 +336,12 @@ class DesktopService:
         wait_seconds: float = 8.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        change_wait_seconds: float | None = None,
     ) -> None:
         self.wait_seconds, self._clock, self._sleep = wait_seconds, clock, sleep
+        self.change_wait_seconds = (
+            (0.5 if wait_seconds > 0 else 0.0) if change_wait_seconds is None else change_wait_seconds
+        )
         self._backend = backend
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
         self.app_processes = {
@@ -338,6 +350,9 @@ class DesktopService:
         }
         self.input_apps = set(self.allowed_apps)  # built-in apps accept clicks and typing
         self._grants: set[str] = set()  # apps allowed for the current task only
+        self._last_controls: dict[int, list[dict[str, str]]] = {}
+        self._pending_change: set[int] = set()
+        self._located_icons: dict[tuple[int, str], tuple[int, int, int, int]] = {}
         self._is_admin = is_admin
 
     def _guard(self) -> None:
@@ -422,8 +437,9 @@ class DesktopService:
         """Accessibility snapshot of any non-private window (the front one by default)."""
 
         window = self._find(title)
-        return {"window_title": window.title, "process": window.process,
-                "controls": self._backend.list_controls(window.handle)[:200]}
+        controls = self._backend.list_controls(window.handle)[:200]
+        self._last_controls[window.handle] = controls
+        return {"window_title": window.title, "process": window.process, "controls": controls}
 
     def pointer_context(self) -> dict[str, Any]:
         """What "this" or "that" probably means: the control under the pointer."""
@@ -473,6 +489,7 @@ class DesktopService:
             self.app_processes.pop(name, None)
             self.input_apps.discard(name)
         self._grants.clear()
+        self._located_icons.clear()
 
     def click_text(self, window_title: str, text: str) -> dict[str, str]:
         """Click visible text (for controls without a name), after highlighting it."""
@@ -484,7 +501,43 @@ class DesktopService:
         label, rect = found
         self._backend.highlight(rect)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+        self._pending_change.add(handle)
         return {"clicked_text": label}
+
+    def find_icon(self, window_title: str, target: str, vision: Any) -> tuple[int, int, int, int]:
+        """Locate an icon on a privacy-redacted window screenshot and highlight it."""
+
+        from navya.tools.vision import find_icon_box
+
+        handle = self._check_target(window_title)
+        image, bounds = self._backend.capture_window(handle)
+        nx1, ny1, nx2, ny2 = find_icon_box(image, target, vision)
+        width, height = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        if width <= 0 or height <= 0:
+            raise DesktopAccessError("Target window has an empty bounding box.")
+        rect = (
+            bounds[0] + round(nx1 * width / 1000),
+            bounds[1] + round(ny1 * height / 1000),
+            bounds[0] + round(nx2 * width / 1000),
+            bounds[1] + round(ny2 * height / 1000),
+        )
+        self._backend.highlight(rect)
+        self._located_icons[(handle, target.casefold())] = rect
+        return rect
+
+    def click_icon(self, window_title: str, target: str) -> dict[str, Any]:
+        """Click an icon previously located and highlighted by ``find_icon``."""
+
+        handle = self._check_target(window_title)
+        rect = self._located_icons.pop((handle, target.casefold()), None)
+        if rect is None:
+            raise DesktopAccessError(
+                f"Locate {target!r} with desktop.find_icon first so Navya can highlight it for approval."
+            )
+        self._backend.highlight(rect)
+        self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+        self._pending_change.add(handle)
+        return {"clicked_icon": target, "box": list(rect)}
 
     def open_app(self, app: str) -> dict[str, str]:
         """Launch an allowlisted application by its short name."""
@@ -521,7 +574,17 @@ class DesktopService:
 
         for window in self._backend.windows():
             if self._allowed(window, title):
-                return self._backend.list_controls(window.handle)
+                controls = self._backend.list_controls(window.handle)
+                if window.handle in self._pending_change:
+                    self._pending_change.discard(window.handle)
+                    previous = self._last_controls.get(window.handle)
+                    if previous is not None and self.change_wait_seconds > 0:
+                        deadline = self._clock() + self.change_wait_seconds
+                        while controls == previous and self._clock() < deadline:
+                            self._sleep(0.05)
+                            controls = self._backend.list_controls(window.handle)
+                self._last_controls[window.handle] = controls
+                return controls
         raise DesktopAccessError("No window of an allowlisted application matches that title.")
 
     def _check_target(self, window_title: str) -> int:
@@ -557,6 +620,7 @@ class DesktopService:
 
         handle = self._check_target(window_title)
         self._backend.click(handle, control_name)
+        self._pending_change.add(handle)
         return {"clicked": control_name}
 
     def click_sequence(self, window_title: str, control_names: list[str]) -> dict[str, Any]:
@@ -589,6 +653,7 @@ class DesktopService:
         if _CREDENTIAL_WORDS.search(control_name):
             raise DesktopAccessError("Refusing to type into a credential field.")
         self._backend.type_text(handle, control_name, text)
+        self._pending_change.add(handle)
         return {"typed_into": control_name, "characters": len(text)}
 
 

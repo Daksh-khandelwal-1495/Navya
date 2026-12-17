@@ -123,3 +123,18 @@ def capture_private_safe() -> Any:
         image = Image.frombytes("RGB", pixels.size, pixels.rgb)
         origin = (int(monitor["left"]), int(monitor["top"]))
     return redact(image, private_rects(visible_windows(), origin))
+
+
+def capture_rect_private_safe(rect: tuple[int, int, int, int]) -> Any:
+    """Capture a screen rectangle with overlapping private windows blacked out."""
+
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined,unused-ignore]
+    except (AttributeError, OSError):
+        pass
+    from PIL import ImageGrab
+
+    image = ImageGrab.grab(bbox=rect, all_screens=True)
+    return redact(image, private_rects(visible_windows(), (rect[0], rect[1])))

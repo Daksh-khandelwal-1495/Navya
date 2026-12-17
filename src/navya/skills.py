@@ -55,6 +55,8 @@ SKILLS: dict[str, Skill] = {
             "desktop.click_sequence",
             "desktop.enter_on_keypad",
             "desktop.type_text",
+            "desktop.find_icon",
+            "desktop.click_icon",
         ),
         "1) Open the app with desktop.open_app. 2) The harness then shows the window's display "
         "and control names. 3) For arithmetic, use ONE desktop.enter_on_keypad step with the "
@@ -87,6 +89,8 @@ SKILLS: dict[str, Skill] = {
             "desktop.inspect_window",
             "desktop.click",
             "desktop.click_text",
+            "desktop.find_icon",
+            "desktop.click_icon",
             "desktop.type_text",
         ),
         "'This' or 'that' usually means the control under the mouse pointer (already observed "
@@ -95,8 +99,9 @@ SKILLS: dict[str, Skill] = {
         "one in front). To click or type in an app that is not already allowed, first use "
         "desktop.allow_app_for_task with its exact window title; the user approves it once for "
         "this task. Click controls by name with desktop.click; if a button has no name, click "
-        "its visible text with desktop.click_text. Private windows, shells, system tools and the "
-        "user's own web browser cannot be used; say so instead of trying.",
+        "its visible text with desktop.click_text, or for an icon without text use "
+        "desktop.find_icon then desktop.click_icon (if available). Private windows, shells, "
+        "system tools and the user's own web browser cannot be used; say so instead of trying.",
     ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
     "general": Skill("general", (), "Use the fewest tools that answer the goal."),

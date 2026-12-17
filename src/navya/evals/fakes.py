@@ -114,6 +114,11 @@ class FakeDesktop:
             if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
                 self.published = True
 
+    def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]:
+        from PIL import Image
+
+        return Image.new("RGB", (400, 300), "white"), (0, 0, 400, 300)
+
     def close_window(self, handle: int) -> None:
         self.closed.append(handle)
         self._windows = [w for w in self._windows if w.handle != handle]

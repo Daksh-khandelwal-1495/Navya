@@ -354,3 +354,58 @@ def test_no_obvious_step_for_open_ended_goals(tmp_path: Path) -> None:
     model = Recorder(turn(answer="x"))
     outcome = agent(tmp_path, model)[0].run("Tell me a joke")
     assert outcome.results == []
+
+
+def test_front_window_question_reads_front_window_before_first_model_call(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="Launch moved to Friday."))
+    outcome = agent(tmp_path, model)[0].run("What does the window in front say about the launch?")
+    assert [r.tool_name for r in outcome.results] == ["desktop.read_window"]
+    assert len(model.calls) == 1
+    assert "Friday" in json.dumps(model.calls[0][1]["observations"])
+
+
+def test_named_window_goal_lists_windows_before_first_model_call(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    outcome = agent(tmp_path, model)[0].run("Type 'hello' into the Writer window")
+    assert [r.tool_name for r in outcome.results] == ["desktop.list_windows"]
+    assert "Untitled - Writer" in options(model.calls[0][2])["desktop.allow_app_for_task"]["window_title"]["enum"]
+
+
+def test_harness_skips_duplicate_inspect_when_model_already_inspected(tmp_path: Path) -> None:
+    model = Recorder(
+        turn(step("desktop.open_app", app="calculator")),
+        turn(
+            step("desktop.enter_on_keypad", window_title="Calculator", keys="7+5="),
+            step("desktop.inspect_window", window_title="Calculator"),
+        ),
+        turn(answer="12"),
+    )
+    outcome = agent(tmp_path, model)[0].run("Open calculator and work out 7 plus 5.")
+    assert [r.tool_name for r in outcome.results] == [
+        "desktop.open_app",
+        "desktop.inspect_window",
+        "desktop.enter_on_keypad",
+        "desktop.inspect_window",
+    ]
+
+
+def test_done_with_terminal_side_effect_step_finishes_in_same_turn(tmp_path: Path) -> None:
+    model = Recorder(
+        {"done": True, "answer": "Saved.", "steps": [
+            step("workspace.create_text_file", relative_path="a.txt", content="hi"),
+        ]},
+    )
+    outcome = agent(tmp_path, model)[0].run("Create a file named a.txt containing: hi")
+    assert outcome.state.value == "completed"
+    assert outcome.answer == "Saved."
+    assert len(model.calls) == 1
+
+
+def test_done_with_read_or_keypad_still_waits_for_observation(tmp_path: Path) -> None:
+    model = Recorder(
+        {"done": True, "answer": "maybe", "steps": [step("workspace.read_text_file", relative_path="notes.md")]},
+        turn(answer="Priya owns the slides."),
+    )
+    outcome = agent(tmp_path, model)[0].run("According to notes.md, who owns the slides?")
+    assert outcome.answer == "Priya owns the slides."
+    assert len(model.calls) == 2

@@ -39,12 +39,20 @@ def _kind(control: dict[str, Any]) -> str:
     return str(control.get("control_type", "")).split(".")[-1].casefold()
 
 
+_FRAME = re.compile(r"^(minimi[sz]e|maximi[sz]e|restore|close)\b", re.IGNORECASE)
+# Names that look like the user's content rather than the app's own controls.
+_CONTENT = re.compile(r"\d{4}|\d{2,}[-/:.]\d{2,}|\.\w{2,4}$|\+\d", re.IGNORECASE)
+
+
 def _useful(controls: list[dict[str, Any]], kinds: set[str]) -> list[str]:
+    """Control names worth teaching: not window frame, not user content, no duplicates."""
+
     names: list[str] = []
     for control in controls:
         name = str(control.get("name") or "").strip()
-        if (name and len(name) <= 60 and _kind(control) in kinds
-                and name.casefold() not in _CHROME and name not in names):
+        if (name and len(name) <= 40 and name[0].isalnum() and _kind(control) in kinds
+                and name.casefold() not in _CHROME and not _FRAME.match(name)
+                and not _CONTENT.search(name) and name not in names):
             names.append(name)
     return names
 
@@ -105,7 +113,7 @@ def start_menu_app(title: str) -> tuple[str, str] | None:
                and not re.search(r"uninstall|reset|skinned|help|readme", a["Name"], re.IGNORECASE)]
     if not matches:
         return None
-    best = min(matches, key=lambda a: (a["Name"].casefold() != wanted, len(a["Name"])))
+    best = min(matches, key=lambda a: (a["Name"].casefold() != wanted, -len(a["Name"])))
     return best["Name"], f"shell:AppsFolder\\{best['AppID']}"
 
 

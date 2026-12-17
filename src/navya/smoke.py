@@ -29,7 +29,8 @@ class SmokeResult:
     seconds: float = 0.0
 
 
-def run_smoke(service: DesktopService, targets: list[SmokeTarget]) -> list[SmokeResult]:
+def run_smoke(service: DesktopService, targets: list[SmokeTarget],
+              settle_seconds: float = 10.0, poll: float = 0.5) -> list[SmokeResult]:
     backend = service._backend
     results: list[SmokeResult] = []
     for target in targets:
@@ -40,8 +41,15 @@ def run_smoke(service: DesktopService, targets: list[SmokeTarget]) -> list[Smoke
             window = next((w for w in backend.windows() if title and w.title == title), None)
             if window is None:
                 raise RuntimeError("no window appeared")
-            names = {str(c["name"]) for c in backend.list_controls(window.handle)}
-            missing = tuple(name for name in target.expect if name not in names)
+            # Store apps show a splash first; wait for their controls to load.
+            deadline = time.monotonic() + settle_seconds
+            missing = target.expect
+            for _ in range(int(settle_seconds / poll) + 1):
+                names = {str(c["name"]) for c in backend.list_controls(window.handle)}
+                missing = tuple(name for name in target.expect if name not in names)
+                if not missing or time.monotonic() >= deadline:
+                    break
+                time.sleep(poll)
             result = SmokeResult(target.app, not missing, missing,
                                  seconds=round(time.monotonic() - started, 1))
         except Exception as exc:  # noqa: BLE001 - one broken app must not stop the run

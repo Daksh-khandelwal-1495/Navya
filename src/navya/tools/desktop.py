@@ -308,7 +308,8 @@ class DesktopService:
     def _owner(self, window: WindowInfo, wanted: str) -> str | None:
         """The allowlisted app owning this window, if its title matches the request."""
 
-        if wanted.casefold() not in window.title.casefold():
+        title = window.title.casefold()
+        if wanted.casefold() not in title and wanted.casefold().replace("-", " ") not in title:
             return None
         process = window.process.casefold()
         for app in self.allowed_apps:

@@ -106,3 +106,29 @@ def test_learn_needs_a_way_to_start_the_app(tmp_path: Path) -> None:
 
 def test_window_info_import_used() -> None:
     assert WindowInfo(1, "a", "b").title == "a"
+
+
+def test_start_menu_match_prefers_the_most_specific_name(monkeypatch) -> None:
+    import json
+    import subprocess
+
+    from navya import skill_learn
+
+    apps = [{"Name": "Media Player", "AppID": "Zune!App"},
+            {"Name": "VLC media player", "AppID": "{6D809377-6AF0-444B-8957-A3773F02200E}\\VLC\\vlc.exe"},
+            {"Name": "VLC media player - reset preferences and cache files", "AppID": "x"}]
+    monkeypatch.setattr(skill_learn.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(apps), ""))
+    assert skill_learn.start_menu_app("VLC media player updates")[0] == "VLC media player"
+    assert skill_learn.start_menu_app("Media Player")[0] == "Media Player"
+
+
+def test_drafts_leave_out_window_frame_and_personal_content() -> None:
+    from navya.skill_learn import _BUTTONS, _useful
+
+    controls = [{"name": n, "control_type": "Button"} for n in [
+        "Minimize Media Player", "Close Media Player", "Restore Media Player", "Play",
+        "Screen Recording 2025-07-04 013606", "Holiday photo.jpg", ". Now playing.",
+        "Call +91 98765 43210", "Shuffle: Off", "Next",
+    ]]
+    assert _useful(controls, _BUTTONS) == ["Play", "Shuffle: Off", "Next"]

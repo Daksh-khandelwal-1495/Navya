@@ -126,6 +126,8 @@ The general brain handles everyday tasks; skills add know-how for particular app
 ```powershell
 navya skills list
 navya skills enable clock
+navya skills learn "Sticky Notes"   # draft a skill from an open app
+navya smoke                         # real-app checks
 navya agent "Start the stopwatch" --model nvidia --live
 ```
 

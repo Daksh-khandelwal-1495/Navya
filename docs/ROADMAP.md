@@ -66,7 +66,7 @@ checked on real apps before it is called done.
 3. Evaluate a stronger offline recogniser (for example Whisper-class models) against the
    Windows recogniser.
 
-### Phase 5: Breadth and reliability
+### Phase 5: Breadth and reliability — done 2026-12-17 (To Do exposes no controls; Calendar not tried)
 1. Skills for installed apps: Sticky Notes, Microsoft To Do, Media Player, Calendar, VLC.
 2. **Learn an app:** generate a draft skill from an app's accessibility tree for the user to
    review and enable.

@@ -43,6 +43,24 @@ navya skills enable clock    # review and enable
 navya skills disable clock
 ```
 
+## Learning an app
+
+Open the app, then run `navya skills learn "<window title>"`. Navya reads the window's
+controls and writes a draft `skills/<name>/skill.toml`: the Start-menu launch id, the
+program that owns the window, the buttons and text fields it saw, and an `expect` list
+for smoke tests. Window-frame buttons and anything that looks like your content (dates,
+file names, numbers) are left out. Shells, system tools, browsers and private windows are
+never learned, and an existing skill folder is never overwritten. Review the draft, add
+recipes if useful, then `navya skills enable <name>`.
+
+Drafts included here: `sticky-notes`, `media-player`, `vlc-media-player` (disabled until you
+enable them). Microsoft To Do exposed no usable controls, so it has no skill.
+
+## Smoke tests on real apps
+
+`navya smoke` opens each built-in app and every skill app, waits for its controls, checks
+the `expect` list, and closes only the windows it opened. Last run: 7/7 passed.
+
 ## Writing one
 
 1. Copy `skills/clock` to `skills/<your-app>` and rename `name` to match the folder.

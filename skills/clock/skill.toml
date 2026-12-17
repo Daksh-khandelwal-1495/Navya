@@ -4,6 +4,7 @@ name = "clock"
 description = "Windows Clock: stopwatch, timers and alarms."
 triggers = ["stopwatch", "timer", "alarm", "clock app", "windows clock"]
 tools = ["desktop.open_app", "desktop.inspect_window", "desktop.click"]
+expect = ["Timer", "Alarm", "Stopwatch", "World clock"]
 playbook = """
 Prefer the recipes. Otherwise: open the app with desktop.open_app (app "clock"); its window
 is titled "Clock". The left menu has Focus sessions, Timer, Alarm, Stopwatch and World clock.

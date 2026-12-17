@@ -165,8 +165,10 @@ class TaskController:
         approver: Approver | None = None,
         approvals: ApprovalManager | None = None,
         observer: Observer | None = None,
+        skill_packs: list[Any] | None = None,
     ) -> None:
         self.observer = observer
+        self.skill_packs = list(skill_packs or [])  # enabled user skills (navya.skillpacks)
         self.settings = settings
         self.registry = registry
         self.policy = policy
@@ -254,7 +256,7 @@ class TaskController:
                 (
                     field
                     for field in definition.goal_bound_fields
-                    if not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
+                    if field not in call.fixed_fields and not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
                 ),
                 None,
             )

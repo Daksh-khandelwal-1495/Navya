@@ -109,7 +109,11 @@ class PywinautoBackend:
     """Real backend using subprocess (no shell) and Windows UI Automation."""
 
     def launch(self, executable: str) -> None:
-        subprocess.Popen([executable], shell=False)
+        if executable.startswith("shell:AppsFolder\\"):
+            # Store apps start through their app id; still an argument list, no shell.
+            subprocess.Popen(["explorer.exe", executable], shell=False)
+        else:
+            subprocess.Popen([executable], shell=False)
 
     def windows(self) -> list[WindowInfo]:
         from pywinauto import Desktop  # type: ignore[import-untyped]
@@ -176,24 +180,44 @@ class DesktopService:
         self.wait_seconds, self._clock, self._sleep = wait_seconds, clock, sleep
         self._backend = backend
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
+        self.app_processes = {
+            app: APP_PROCESSES.get(app, frozenset({exe.casefold()}))
+            for app, exe in self.allowed_apps.items()
+        }
+        self.input_apps = set(self.allowed_apps)  # built-in apps accept clicks and typing
         self._is_admin = is_admin
 
     def _guard(self) -> None:
         if self._is_admin():
             raise DesktopAccessError("Refusing to operate while running as administrator.")
 
+    def add_app(self, app: Any) -> None:
+        """Allow an app defined by an enabled skill (name, launch, processes, allow_input)."""
+
+        if app.name in self.allowed_apps:
+            raise DesktopAccessError(f"App {app.name!r} is already defined.")
+        self.allowed_apps[app.name] = app.launch
+        self.app_processes[app.name] = frozenset(app.processes)
+        if app.allow_input:
+            self.input_apps.add(app.name)
+
+    def _owner(self, window: WindowInfo, wanted: str) -> str | None:
+        """The allowlisted app owning this window, if its title matches the request."""
+
+        if wanted.casefold() not in window.title.casefold():
+            return None
+        process = window.process.casefold()
+        for app in self.allowed_apps:
+            if process not in self.app_processes.get(app, frozenset()):
+                continue
+            if process != _SHARED_HOST or window.title.casefold() == app:
+                return app
+        return None
+
     def _allowed(self, window: WindowInfo, wanted: str) -> bool:
         """Title matches the request AND an allowlisted executable owns the window."""
 
-        if wanted.casefold() not in window.title.casefold():
-            return False
-        process = window.process.casefold()
-        for app, executable in self.allowed_apps.items():
-            if process not in APP_PROCESSES.get(app, frozenset({executable.casefold()})):
-                continue
-            if process != _SHARED_HOST or window.title.casefold() == app:
-                return True
-        return False
+        return self._owner(window, wanted) is not None
 
     def open_app(self, app: str) -> dict[str, str]:
         """Launch an allowlisted application by its short name."""
@@ -240,6 +264,10 @@ class DesktopService:
         matches = [w for w in self._backend.windows() if self._allowed(w, window_title)]
         if len(matches) > 1:
             raise DesktopAccessError("That title matches more than one window; be more specific.")
+        if matches and self._owner(matches[0], window_title) not in self.input_apps:
+            raise DesktopAccessError(
+                "That app is view-only: its skill did not allow clicking or typing."
+            )
         if matches:
             front = self._backend.foreground()
             if front is None or front.handle != matches[0].handle:

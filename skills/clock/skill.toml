@@ -1,0 +1,36 @@
+# Example skill: adds a Microsoft Store app (Windows Clock) and recipes for it.
+# Enable with: navya skills enable clock
+name = "clock"
+description = "Windows Clock: stopwatch, timers and alarms."
+triggers = ["stopwatch", "timer", "alarm", "clock app", "windows clock"]
+tools = ["desktop.open_app", "desktop.inspect_window", "desktop.click"]
+playbook = """
+Prefer the recipes. Otherwise: open the app with desktop.open_app (app "clock"); its window
+is titled "Clock". The left menu has Focus sessions, Timer, Alarm, Stopwatch and World clock.
+Click a menu item, inspect the window, then click buttons by their exact names.
+On the Stopwatch page the buttons are Start (Pause while running), Laps and Splits, and Reset.
+"""
+
+[[apps]]
+name = "clock"
+launch = 'shell:AppsFolder\Microsoft.WindowsAlarms_8wekyb3d8bbwe!App'
+processes = ["ApplicationFrameHost.exe"]
+allow_input = true
+
+[[recipes]]
+name = "start_stopwatch"
+description = "Open Clock and start the stopwatch."
+steps = [
+  { tool = "desktop.open_app", arguments = { app = "clock" } },
+  { tool = "desktop.click", arguments = { window_title = "Clock", control_name = "Stopwatch" } },
+  { tool = "desktop.click", arguments = { window_title = "Clock", control_name = "Start" } },
+]
+
+[[recipes]]
+name = "reset_stopwatch"
+description = "Open Clock and reset the stopwatch to zero."
+steps = [
+  { tool = "desktop.open_app", arguments = { app = "clock" } },
+  { tool = "desktop.click", arguments = { window_title = "Clock", control_name = "Stopwatch" } },
+  { tool = "desktop.click", arguments = { window_title = "Clock", control_name = "Reset" } },
+]

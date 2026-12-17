@@ -119,3 +119,12 @@ Prefer a small dependency set:
 - `httpx` for optional local-model HTTP adapter.
 
 Do not add LangGraph until the basic controller and tool lifecycle are implemented and tested. A small explicit state machine is easier to audit for the MVP.
+
+## 10. Skills (plug-ins)
+
+`navya.skills` routes each request to built-in skills; `navya.skillpacks` loads user skills
+from `skills/<name>/skill.toml`. User skills are declarative: trigger phrases, a playbook,
+a subset of existing tools, extra apps (added to the desktop allowlist with their window
+owner rules) and recipes. The agent expands a recipe into ordinary tool calls, so every step
+passes registry validation, policy, approval and audit. Skills load only when enabled, and
+enabling pins a SHA-256 fingerprint of their files (`data/skills.json`). See `docs/SKILLS.md`.

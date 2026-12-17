@@ -239,8 +239,23 @@ class Agent:
         max_turns: int = 6,
         router: Router | None = None,
     ) -> None:
-        self.model, self.controller, self.tools, self.max_turns = model, controller, tools, max_turns
-        self.router = router or KeywordRouter()
+        self.packs = list(getattr(controller, "skill_packs", []))
+        recipe_tools = [r for pack in self.packs for r in pack.recipe_tools()]
+        known = {t.name for t in tools}
+        self.model, self.controller, self.max_turns = model, controller, max_turns
+        self.tools = [*tools, *(r for r in recipe_tools if r.name not in known)]
+        self.router = router or KeywordRouter(self.packs)
+
+    def _expand(self, call: ToolCall) -> list[ToolCall]:
+        """Replace a recipe call by its steps; each step is still gated as usual."""
+
+        from navya.skillpacks import SkillError, expand
+
+        _, pack_name, recipe = (call.name.split(".", 2) + ["", ""])[:3]
+        pack = next((p for p in self.packs if p.name == pack_name), None)
+        if pack is None:
+            raise SkillError(f"No enabled skill named {pack_name!r}.")
+        return expand(pack, recipe, call.arguments)
 
     def _offered(self, goal: str, skill: Skill) -> list[ToolInfo]:
         if not skill.tools:
@@ -445,6 +460,25 @@ class Agent:
                 ]
             except (PlanningError, ValidationError) as exc:
                 return outcome(TaskState.FAILED, error=str(exc))
+            from navya.skillpacks import SkillError
+
+            expanded: list[ToolCall] = []
+            rejected = False
+            for call in new_calls:
+                if not call.name.startswith("recipe."):
+                    expanded.append(call)
+                    continue
+                try:
+                    expanded.extend(self._expand(call))
+                except SkillError as exc:
+                    rejected = True
+                    observations.append({
+                        "step": len(calls), "by": "harness", "tool": call.name,
+                        "arguments": call.arguments, "status": "failed", "result": str(exc),
+                    })
+            new_calls = expanded
+            if rejected and not new_calls:
+                continue
             keys = [json.dumps([c.name, c.arguments], sort_keys=True) for c in new_calls]
             fresh = [
                 c

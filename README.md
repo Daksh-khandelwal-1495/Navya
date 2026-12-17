@@ -112,6 +112,16 @@ navya agent "..." --model cloud
 | `qwen2.5:3b` (local, GTX 1650) | 50/54 over two runs of 27; fails the multi-app "do X then save it" tasks |
 | `nemotron-3-ultra-550b-a55b` (NVIDIA, free API) | 27/27, plus 5/5 on the WhatsApp and multi-app tasks |
 
+## Skills (plug-ins)
+
+The general brain handles everyday tasks; skills add know-how for particular apps and behaviours. A skill is a folder of settings and instructions (no code): trigger phrases, a playbook, which existing tools it may use, apps it adds (including Microsoft Store apps), and recipes (fixed sequences of existing tool steps). Skills do nothing until enabled, and an edited skill is disabled until re-enabled. Examples: `skills/quick-note`, `skills/clock`. Full guide: `docs/SKILLS.md`.
+
+```powershell
+navya skills list
+navya skills enable clock
+navya agent "Start the stopwatch" --model nvidia --live
+```
+
 ## How the agent harness works
 
 The model only proposes; the harness decides what it sees and what it may do.

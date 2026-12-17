@@ -30,8 +30,14 @@ from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
+from navya.skillpacks import SkillTrust, discover
 from navya.tools.browser import BrowserService, register_browser_tool
-from navya.tools.desktop import DesktopService, PywinautoBackend, register_desktop_tools
+from navya.tools.desktop import (
+    DesktopAccessError,
+    DesktopService,
+    PywinautoBackend,
+    register_desktop_tools,
+)
 from navya.tools.messaging import (
     SELF_MESSAGE_TOOL,
     PywinautoWhatsApp,
@@ -78,6 +84,20 @@ def echo_handler(arguments: BaseModel) -> dict[str, str]:
     return {"echo": EchoArguments.model_validate(arguments).message}
 
 
+def skills_root(base_dir: Path | None = None) -> Path:
+    """Where user skills live: NAVYA_SKILLS_DIR, else ./skills."""
+
+    return Path(os.environ.get("NAVYA_SKILLS_DIR") or (base_dir or Path.cwd()) / "skills")
+
+
+def enabled_skills(settings: Settings, known_tools: set[str], base_dir: Path | None = None) -> list[Any]:
+    """Valid skills the user enabled and has not edited since."""
+
+    packs, _problems = discover(skills_root(base_dir), known_tools)
+    trust = SkillTrust(settings.data_dir / "skills.json")
+    return [p for p in packs if trust.status(p) == "enabled"]
+
+
 def build_controller(
     base_dir: Path | None = None,
     live: bool = False,
@@ -103,7 +123,8 @@ def build_controller(
     register_policy_tools(registry)
     register_window_tool(registry)
     register_ocr_tool(registry)
-    register_desktop_tools(registry, DesktopService(PywinautoBackend()))
+    desktop = DesktopService(PywinautoBackend())
+    register_desktop_tools(registry, desktop)
     assert settings.workspace_root is not None
     files = WorkspaceService(settings.workspace_root)
     register_workspace_tools(registry, files)
@@ -127,6 +148,13 @@ def build_controller(
         if vision is not None:
             register_vision_tool(registry, vision)
             allowed_external = allowed_external | {DESCRIBE_TOOL}
+    packs = enabled_skills(settings, set(registry.names()), base_dir)
+    for pack in packs:
+        for skill_app in pack.apps:
+            try:
+                desktop.add_app(skill_app)
+            except DesktopAccessError:
+                continue  # two skills defining one app: the first wins
     return TaskController(
         settings,
         registry,
@@ -134,6 +162,7 @@ def build_controller(
         AuditLogger(settings.data_dir / "audit.jsonl"),
         approver=approver,
         observer=observer or (lambda message: console.print(message, markup=False)),
+        skill_packs=packs,
     )
 
 
@@ -697,3 +726,79 @@ def chat(
         if voice and reply:
             speak(reply)
         history = [*history, {"request": text, "answer": reply or (outcome.error or "")}][-5:]
+
+
+skills_app = typer.Typer(help="Plug-in skills for particular apps and behaviours.", no_args_is_help=True)
+app.add_typer(skills_app, name="skills")
+
+
+def _skill_catalogue() -> tuple[list[Any], list[str], SkillTrust]:
+    controller = build_controller()
+    packs, problems = discover(skills_root(), set(controller.registry.names()))
+    return packs, problems, SkillTrust(controller.settings.data_dir / "skills.json")
+
+
+def _grants(pack: Any) -> list[str]:
+    lines = [f"Triggers: {', '.join(pack.triggers)}", f"Uses tools: {', '.join(pack.tools) or 'none'}"]
+    for skill_app in pack.apps:
+        access = "clicking and typing allowed" if skill_app.allow_input else "view only"
+        owners = ", ".join(sorted(skill_app.processes))
+        lines.append(f"Adds app {skill_app.name}: starts {skill_app.launch}; windows owned by {owners}; {access}")
+    for recipe in pack.recipes:
+        steps = "; ".join(f"{s.tool} {s.arguments}" for s in recipe.steps)
+        lines.append(f"Recipe {recipe.name}({', '.join(recipe.parameters)}): {steps}")
+    return lines
+
+
+@skills_app.command("list")
+def skills_list() -> None:
+    """Show installed skills and whether each is enabled."""
+
+    packs, problems, trust = _skill_catalogue()
+    if not packs and not problems:
+        console.print(f"No skills in {skills_root()}.", markup=False)
+    for pack in packs:
+        console.print(f"{pack.name:<20} {trust.status(pack):<9} {pack.description}", markup=False)
+    for problem in problems:
+        console.print(f"invalid: {problem}", markup=False, soft_wrap=True)
+
+
+@skills_app.command("show")
+def skills_show(name: Annotated[str, typer.Argument(help="Skill name.")]) -> None:
+    """Show everything a skill can do."""
+
+    packs, _, trust = _skill_catalogue()
+    pack = next((p for p in packs if p.name == name), None)
+    if pack is None:
+        raise typer.BadParameter(f"No valid skill named {name!r}.")
+    console.print(f"{pack.name} ({trust.status(pack)}): {pack.description}", markup=False)
+    for line in _grants(pack):
+        console.print(f"  {line}", markup=False, soft_wrap=True)
+
+
+@skills_app.command("enable")
+def skills_enable(name: Annotated[str, typer.Argument(help="Skill name.")]) -> None:
+    """Review what a skill grants and enable it (pinned to its current files)."""
+
+    packs, _, trust = _skill_catalogue()
+    pack = next((p for p in packs if p.name == name), None)
+    if pack is None:
+        raise typer.BadParameter(f"No valid skill named {name!r}.")
+    console.print(f"Enabling {pack.name}: {pack.description}", markup=False)
+    for line in _grants(pack):
+        console.print(f"  {line}", markup=False, soft_wrap=True)
+    console.print("Every step still needs the usual approvals.", markup=False)
+    if not typer.confirm("Enable this skill?", default=False):
+        console.print("Not enabled.", markup=False)
+        raise typer.Exit(code=1)
+    trust.enable(pack)
+    console.print(f"Enabled {pack.name}. Editing its files disables it until enabled again.", markup=False)
+
+
+@skills_app.command("disable")
+def skills_disable(name: Annotated[str, typer.Argument(help="Skill name.")]) -> None:
+    """Disable a skill."""
+
+    _, _, trust = _skill_catalogue()
+    trust.disable(name)
+    console.print(f"Disabled {name}.", markup=False)

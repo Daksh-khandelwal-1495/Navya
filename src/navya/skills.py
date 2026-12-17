@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
 
@@ -109,13 +109,33 @@ def combine(skills: list[Skill]) -> Skill:
     return Skill("+".join(s.name for s in skills), tools, playbook)
 
 
+def pack_skill(pack: Any) -> Skill:
+    """An enabled user skill (navya.skillpacks.SkillPack) as a routable skill."""
+
+    recipes = pack.recipe_tools()
+    lines = [pack.playbook] + [
+        f"Recipe {r.name}({', '.join(r.arguments)}): {r.description}" for r in recipes
+    ]
+    return Skill(pack.name, tuple(pack.tools) + tuple(r.name for r in recipes),
+                 "\n".join(line for line in lines if line))
+
+
 class KeywordRouter:
     """Deterministic routing by recognisable words; several matches are combined in
-    the order they appear in the request, so instructions follow the user's order."""
+    the order they appear in the request, so instructions follow the user's order.
+    Enabled user skills join when one of their trigger phrases appears."""
+
+    def __init__(self, packs: Any = ()) -> None:
+        self.packs = list(packs)
 
     def route(self, goal: str) -> Skill:
         lowered = goal.casefold()
         found: list[tuple[int, Skill]] = []
+        for pack in self.packs:
+            hits = [m.start() for t in pack.triggers
+                    if (m := re.search(rf"(?<!\w){re.escape(t)}(?!\w)", lowered))]
+            if hits:
+                found.append((min(hits), pack_skill(pack)))
         if match := _URL.search(goal):
             found.append((match.start(), SKILLS["web"]))
         if match := _WHATSAPP.search(goal):

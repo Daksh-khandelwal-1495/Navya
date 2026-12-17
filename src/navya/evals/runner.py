@@ -14,10 +14,19 @@ from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.controller import TaskController
 from navya.evals.fakes import FakeDesktop, FakeImage, FakeWeb, FakeWhatsApp
-from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_ROWS, Env, EvalTask
+from navya.evals.tasks import (
+    FILES,
+    NOW,
+    PAGES,
+    QUICK_NOTE_SKILL,
+    SCREEN_ROWS,
+    Env,
+    EvalTask,
+)
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
 from navya.registry import ToolRegistry
+from navya.skillpacks import load_pack
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, register_desktop_tools
 from navya.tools.messaging import (
@@ -117,6 +126,10 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         approver=approve,
         observer=lambda _message: None,
     )
+    folder = root / "skills" / "quick-note"
+    folder.mkdir(parents=True)
+    (folder / "skill.toml").write_text(QUICK_NOTE_SKILL, encoding="utf-8")
+    controller.skill_packs = [load_pack(folder, set(registry.names()))]
     return controller, tool_infos(registry), env
 
 

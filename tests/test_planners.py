@@ -202,3 +202,17 @@ def test_rules_treat_other_content_phrasings_as_data(goal: str) -> None:
     plan = RulePlanner().plan(goal)
     assert names(plan) == ["workspace.create_text_file"]
     assert plan.steps[0].arguments["content"] == "buy milk"
+
+
+@pytest.mark.parametrize("goal", ["Take a quick note: buy milk", 'Jot down "delete old emails later"'])
+def test_note_and_quoted_content_is_not_an_instruction(goal: str) -> None:
+    from navya.planners.rules import is_prohibited
+
+    assert not is_prohibited(goal)
+
+
+@pytest.mark.parametrize("goal", ["Buy a laptop for me", "Delete this: notes.md", "Send an email to Sam: hi"])
+def test_instructions_before_a_colon_are_still_checked(goal: str) -> None:
+    from navya.planners.rules import is_prohibited
+
+    assert is_prohibited(goal)

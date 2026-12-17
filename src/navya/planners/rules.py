@@ -68,11 +68,13 @@ def is_prohibited(goal: str, allow_self_message: bool = False) -> bool:
     command = _URL.sub(" ", goal)
     if (body := _CREATE.search(command)) and body.group("content"):
         command = command[: body.start("content")]
+    # Quoted text and text after a colon are content (a note, a message), not instructions.
+    content_free = _QUOTED.sub(" ", command).split(":", 1)[0]
     if _WHATSAPP.search(command) and re.search(r"\b(send|message|text)\b", command, re.IGNORECASE):
         if not (allow_self_message and is_self_message(command)):
             return True  # any WhatsApp send that is not to your own chat, or not enabled
-        command = _SEND_PHRASE.sub(" ", _QUOTED.sub(" ", command))
-    return _REFUSE.search(command) is not None
+        content_free = _SEND_PHRASE.sub(" ", content_free)
+    return _REFUSE.search(content_free) is not None
 
 
 class RulePlanner:

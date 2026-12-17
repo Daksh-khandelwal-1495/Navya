@@ -1,0 +1,16 @@
+# Example skill: a recipe built from existing tools. Enable with: navya skills enable quick-note
+name = "quick-note"
+description = "Jot a note into a new, untitled Notepad document."
+triggers = ["quick note", "jot down", "note down"]
+tools = ["desktop.open_app", "desktop.inspect_window", "desktop.type_text"]
+playbook = "Use recipe.quick-note.write with the exact note text the user gave."
+
+[[recipes]]
+name = "write"
+description = "Open Notepad and type the note into the untitled document."
+parameters = ["text"]
+steps = [
+  { tool = "desktop.open_app", arguments = { app = "notepad" } },
+  # Typing only happens if the front Notepad tab is a new 'Untitled' one, never your documents.
+  { tool = "desktop.type_text", arguments = { window_title = "Untitled - Notepad", control_name = "Text editor", text = "{text}" } },
+]

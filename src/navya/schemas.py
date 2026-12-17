@@ -43,6 +43,10 @@ class ToolCall(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     arguments: dict[str, Any] = Field(default_factory=dict)
     expected_outcome: str = Field(min_length=1, max_length=500)
+    # Arguments fixed by an enabled skill's recipe (trusted configuration), exempt from
+    # the rule that values must appear in the user's request. Only recipe expansion
+    # sets this; model output is parsed into separate models that cannot carry it.
+    fixed_fields: tuple[str, ...] = ()
 
 
 class TaskPlan(BaseModel):

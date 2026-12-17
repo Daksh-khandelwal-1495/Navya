@@ -30,6 +30,27 @@ class OcrLine:
     height: float
 
 
+@dataclass(frozen=True, slots=True)
+class OcrWord:
+    """One recognised word and its box (pixels)."""
+
+    text: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+def windows_ocr_words(image: Any) -> list[list[OcrWord]]:
+    """Recognised words with their boxes, grouped by line."""
+
+    return [
+        [OcrWord(w.text, w.bounding_rect.x, w.bounding_rect.y, w.bounding_rect.width,
+                 w.bounding_rect.height) for w in line.words]
+        for line in _recognize(image).lines
+    ]
+
+
 class ReadScreenArguments(BaseModel):
     """The screen reading tool takes no arguments."""
 

@@ -46,10 +46,30 @@ _PAINT_TOOLS = ["Pencil", "Fill", "Text", "Brushes", "Shapes", "Black", "Red", "
 class FakeDesktop:
     """A desktop backend with a Windows-like Calculator, Notepad and Paint."""
 
-    def __init__(self) -> None:
+    def __init__(self, extra_apps: bool = False) -> None:
         self.shell = WindowInfo(100, "Windows PowerShell", "powershell.exe")
         self._windows = [self.shell]
         self.front: WindowInfo | None = self.shell
+        self._extra: dict[int, list[tuple[str, str]]] = {}
+        self._visible: dict[int, dict[str, tuple[int, int, int, int]]] = {}
+        self.pointer: tuple[int, str] | None = None
+        self.writer_text = ""
+        self.cmd_text = ""
+        self.published = False
+        self.highlighted: list[tuple[int, int, int, int]] = []
+        self.typed: list[tuple[int, str, str]] = []
+        if extra_apps:
+            self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
+            self.add_window(800, "Google Chrome", "chrome.exe", [("Address and search bar", "Edit")])
+            self.add_window(950, "Navya", "python.exe", [("Approve once", "Button")])
+            self.add_window(600, "Vault - 1Password", "1Password.exe",
+                            [("Master password", "Edit"), ("hunter2", "Text")])
+            self.add_window(500, "Untitled - Writer", "writer.exe", [
+                ("Document", "Edit"), ("Bold", "Button"), ("Save", "Button"),
+                ("Meeting notes: launch moved to Friday", "Text"),
+            ])
+            self._visible[500] = {"Preview": (300, 400, 360, 420)}
+            self.pointer = (500, "Bold")
         self.clicks: list[str] = []
         self.launches: list[str] = []
         self.opened_folders: list[Path] = []
@@ -63,7 +83,36 @@ class FakeDesktop:
         self._op: str | None = None
         self._fresh = True
 
+    def add_window(self, handle: int, title: str, process: str,
+                   controls: list[tuple[str, str]]) -> None:
+        window = WindowInfo(handle, title, process)
+        self._windows.append(window)
+        self._extra[handle] = controls
+        self.front = window
+
     # DesktopBackend -----------------------------------------------------
+    def pointer_element(self) -> dict[str, Any] | None:
+        if self.pointer is None:
+            return None
+        handle, name = self.pointer
+        window = next(w for w in self._windows if w.handle == handle)
+        kind = dict(self._extra.get(handle, [])).get(name, "Button")
+        return {"name": name, "control_type": kind, "window": window}
+
+    def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
+        for label, rect in self._visible.get(handle, {}).items():
+            if text.casefold() in label.casefold():
+                return label, rect
+        return None
+
+    def highlight(self, rect: tuple[int, int, int, int]) -> None:
+        self.highlighted.append(rect)
+
+    def click_point(self, x: int, y: int) -> None:
+        for rect in self._visible.get(500, {}).values():
+            if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
+                self.published = True
+
     def launch(self, executable: str) -> None:
         window = _APPS.get(executable)
         if window is None:
@@ -91,10 +140,15 @@ class FakeDesktop:
             return [{"name": n, "control_type": t} for n, t in _NOTEPAD_CONTROLS]
         if handle == _PAINT:
             return [{"name": n, "control_type": "Button"} for n in _PAINT_TOOLS]
-        return []
+        return [{"name": n, "control_type": t} for n, t in self._extra.get(handle, [])]
 
     def click(self, handle: int, control_name: str) -> None:
         names = [c["name"] for c in self.list_controls(handle)]
+        if handle in self._extra:
+            if control_name not in names:
+                raise DesktopAccessError(f"No control named {control_name!r} in that window.")
+            self.clicks.append(control_name)
+            return
         if control_name not in names or control_name.startswith("Display"):
             raise DesktopAccessError(f"No control named {control_name!r} in that window.")
         self.clicks.append(control_name)
@@ -124,6 +178,12 @@ class FakeDesktop:
     def type_text(self, handle: int, control_name: str, text: str) -> None:
         if handle == _NOTEPAD and control_name == "Text editor":
             self.notepad_text += text
+            return
+        if handle == 500 and control_name == "Document":
+            self.writer_text += text
+            return
+        if handle == 700:
+            self.cmd_text += text
             return
         raise DesktopAccessError("This control does not accept typed text.")
 

@@ -84,7 +84,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     workspace.mkdir(parents=True)
     for name, text in FILES.items():
         (workspace / name).write_text(text, encoding="utf-8")
-    desktop = FakeDesktop()
+    desktop = FakeDesktop(extra_apps=True)
     web = FakeWeb(PAGES)
     whatsapp = FakeWhatsApp()
     env = Env(workspace=workspace, desktop=desktop, web=web, whatsapp=whatsapp)
@@ -106,9 +106,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
             resolver=lambda _host: ["93.184.216.34"],
         ),
     )
-    register_desktop_tools(
-        registry, DesktopService(desktop, is_admin=lambda: False, wait_seconds=0)
-    )
+    desktop_service = DesktopService(desktop, is_admin=lambda: False, wait_seconds=0)
+    register_desktop_tools(registry, desktop_service)
     register_messaging_tool(
         registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)
     )
@@ -126,6 +125,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         approver=approve,
         observer=lambda _message: None,
     )
+    controller.task_end_hooks.append(desktop_service.clear_grants)
     folder = root / "skills" / "quick-note"
     folder.mkdir(parents=True)
     (folder / "skill.toml").write_text(QUICK_NOTE_SKILL, encoding="utf-8")

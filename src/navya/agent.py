@@ -30,8 +30,14 @@ from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
 _MAX_OBSERVATION_CHARS = 2_000
 _STEPS_PER_TURN = 3  # small turns let the model look before it acts
 _INPUT_TOOLS = {
-    "desktop.click", "desktop.click_sequence", "desktop.enter_on_keypad", "desktop.type_text"
+    "desktop.click", "desktop.click_sequence", "desktop.enter_on_keypad", "desktop.type_text",
+    "desktop.click_text",
 }
+_DEICTIC = re.compile(r"\b(this|that|here)\b", re.IGNORECASE)
+_TITLED_TOOLS = (
+    "desktop.inspect_window", "desktop.click", "desktop.type_text", "desktop.click_sequence",
+    "desktop.enter_on_keypad", "desktop.click_text", "desktop.allow_app_for_task",
+)
 _CORRECTIONS = 2  # extra chances to fix an unusable reply; nothing runs meanwhile
 
 
@@ -169,6 +175,7 @@ class _Memory:
     def __init__(self, goal: str = "") -> None:
         self.files: list[str] = []
         self.controls: dict[str, list[str]] = {}
+        self.windows: set[str] = set()
         # Exact URLs from the request, without sentence punctuation stuck to them.
         self.urls = list(dict.fromkeys(
             u.rstrip(".,;:!?)") for u in re.findall(r"https?://[^\s<>\"']+", goal)
@@ -194,6 +201,17 @@ class _Memory:
             ]
         elif call.name == "desktop.open_app" and data.get("window_title"):
             self.controls.setdefault(str(data["window_title"]), [])
+        elif call.name == "desktop.list_windows":
+            self.windows |= {str(w["title"]) for w in data.get("windows", [])}
+        elif call.name == "desktop.read_window" and data.get("window_title"):
+            title = str(data["window_title"])
+            self.controls[title] = [str(c["name"]) for c in data.get("controls", [])]
+        elif call.name == "screen.pointer_context":
+            under = data.get("under_pointer") or {}
+            self.windows |= {t for t in (under.get("window_title"), data.get("front_window"))
+                             if t and t != "[private window]"}
+        elif call.name == "desktop.allow_app_for_task" and data.get("window_title"):
+            self.windows.add(str(data["window_title"]))
 
     def seen_controls(self) -> bool:
         return any(self.controls.values())
@@ -213,12 +231,13 @@ class _Memory:
             result["workspace.read_text_file"] = {"relative_path": {"enum": self.files}}
             for tool in ("workspace.copy_file", "workspace.move_file"):
                 result[tool] = {"source": {"enum": self.files}}
-        titles = sorted(self.controls)
+        titles = sorted(set(self.controls) | self.windows)
         names = sorted({n for names in self.controls.values() for n in names})
         window = {"window_title": {"enum": titles}} if titles else {}
-        for tool in ("desktop.inspect_window", "desktop.click", "desktop.type_text",
-                     "desktop.click_sequence", "desktop.enter_on_keypad"):
+        for tool in _TITLED_TOOLS:
             result[tool] = dict(window)
+        if titles:
+            result["desktop.read_window"] = {"window_title": {"enum": ["", *titles]}}
         if names:
             result["desktop.click"]["control_name"] = {"enum": names}
             result["desktop.type_text"]["control_name"] = {"enum": names}
@@ -324,7 +343,7 @@ class Agent:
         for call, item in zip(calls, results, strict=False):
             if not item.success or item.skipped:
                 continue
-            if call.name == "desktop.open_app":
+            if call.name in {"desktop.open_app", "desktop.allow_app_for_task"}:
                 window = str(item.data.get("window_title", ""))
             elif call.name in _INPUT_TOOLS:
                 window = str(call.arguments.get("window_title", ""))
@@ -348,6 +367,17 @@ class Agent:
     ) -> AgentOutcome:
         """Work on a goal until the model finishes or a limit or gate stops it."""
 
+        try:
+            return self._run(goal, token, history)
+        finally:
+            self.controller.end_task()
+
+    def _run(
+        self,
+        goal: str,
+        token: CancellationToken | None,
+        history: list[dict[str, str]] | None,
+    ) -> AgentOutcome:
         token = token or CancellationToken()
         task_id = uuid4()
         calls: list[ToolCall] = []
@@ -416,6 +446,8 @@ class Agent:
 
         if skill.name.split("+")[0] == "files":
             look("workspace.list_files", {})
+        if _DEICTIC.search(goal):
+            look("screen.pointer_context", {})  # "this"/"that": see what the user points at
 
         def unmet() -> list[Any]:
             done = {r.tool_name for r in results if r.success or r.skipped}

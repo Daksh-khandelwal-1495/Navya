@@ -6,7 +6,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Event
 from typing import Any, ClassVar
@@ -185,12 +185,20 @@ class TaskController:
     ) -> None:
         self.observer = observer
         self.skill_packs = list(skill_packs or [])  # enabled user skills (navya.skillpacks)
+        self.task_end_hooks: list[Callable[[], Any]] = []  # e.g. end per-task app grants
         self.settings = settings
         self.registry = registry
         self.policy = policy
         self.audit = audit
         self.approver = approver
         self.approvals = approvals or ApprovalManager()
+
+    def end_task(self) -> None:
+        """Run cleanup that must happen when a whole task ends (not each plan)."""
+
+        for hook in self.task_end_hooks:
+            with suppress(Exception):  # cleanup must not hide the task's result
+                hook()
 
     def run(
         self, plan: TaskPlan, cancellation: CancellationToken | None = None

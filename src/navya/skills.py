@@ -77,6 +77,27 @@ SKILLS: dict[str, Skill] = {
         "Use messaging.whatsapp_to_self once with the exact message text from the request. "
         "It can only message the user's own chat; to anyone else, say you cannot.",
     ),
+    "window": Skill(
+        "window",
+        (
+            "screen.pointer_context",
+            "desktop.list_windows",
+            "desktop.read_window",
+            "desktop.allow_app_for_task",
+            "desktop.inspect_window",
+            "desktop.click",
+            "desktop.click_text",
+            "desktop.type_text",
+        ),
+        "'This' or 'that' usually means the control under the mouse pointer (already observed "
+        "when the user says it) or the window in front. See what is open with "
+        "desktop.list_windows and read any window with desktop.read_window (empty title = the "
+        "one in front). To click or type in an app that is not already allowed, first use "
+        "desktop.allow_app_for_task with its exact window title; the user approves it once for "
+        "this task. Click controls by name with desktop.click; if a button has no name, click "
+        "its visible text with desktop.click_text. Private windows, shells, system tools and the "
+        "user's own web browser cannot be used; say so instead of trying.",
+    ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
     "general": Skill("general", (), "Use the fewest tools that answer the goal."),
 }
@@ -93,6 +114,11 @@ _FILE = re.compile(
     re.IGNORECASE,
 )
 _SCREEN = re.compile(r"\bscreen\b", re.IGNORECASE)
+_WINDOW = re.compile(
+    r"\b(this|that)\b|\b(window|button|menu|dialog|field|tab)s?\b|\bin front\b|\bfocused\b|"
+    r"\bunder (the|my) (mouse|cursor|pointer)\b",
+    re.IGNORECASE,
+)
 _WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
 _TIME = re.compile(r"\b(time|date|today|clock)\b", re.IGNORECASE)
 
@@ -147,6 +173,8 @@ class KeywordRouter:
             found.append((match.start(), SKILLS["files"]))
         if match := _SCREEN.search(goal):
             found.append((match.start(), SKILLS["screen"]))
+        if match := _WINDOW.search(goal):
+            found.append((match.start(), SKILLS["window"]))
         if not found and (match := _TIME.search(goal)):
             found.append((match.start(), SKILLS["info"]))
         return combine([skill for _, skill in sorted(found, key=lambda pair: pair[0])])

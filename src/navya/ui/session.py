@@ -128,7 +128,10 @@ class UiSession:
             self.emit(f"Plan ({count} step{'' if count == 1 else 's'})", "info")
             for number, step in enumerate(plan.steps, start=1):
                 self.emit(f"  {number}. {step.name} {redact(step.arguments) or ''}", "info")
-            result = controller.run(plan, self._token)
+            try:
+                result = controller.run(plan, self._token)
+            finally:
+                controller.end_task()
         else:
             infos = [t for t in cli.tool_infos(controller.registry) if t.name != "system.echo"]
             model = cli.make_model(name, infos)

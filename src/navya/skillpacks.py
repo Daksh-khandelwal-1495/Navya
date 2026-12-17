@@ -20,7 +20,7 @@ from typing import Any
 
 from navya.planners.model import ToolInfo
 from navya.schemas import ToolCall
-from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
+from navya.tools.desktop import DEFAULT_APP_ALLOWLIST, FORBIDDEN_PROCESSES
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{1,39}$")
 _APP_NAME = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
@@ -29,14 +29,7 @@ _PARAM = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 _EXE = re.compile(r"^[A-Za-z0-9][\w\-. ]{0,60}\.exe$")
 _AUMID = re.compile(r"^shell:AppsFolder\\[\w.\-]+![\w.\-]+$")
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-# Programs that can run commands, change the system or reach everything; never skill apps.
-_FORBIDDEN = frozenset({
-    "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe",
-    "regedit.exe", "rundll32.exe", "msiexec.exe", "explorer.exe", "taskmgr.exe", "mmc.exe",
-    "conhost.exe", "windowsterminal.exe", "openconsole.exe", "wt.exe", "bash.exe", "wsl.exe",
-    "python.exe", "pythonw.exe", "node.exe", "control.exe", "systemsettings.exe",
-    "whatsapp.root.exe", "whatsapp.exe", "regsvr32.exe", "schtasks.exe", "sc.exe",
-})
+_FORBIDDEN = FORBIDDEN_PROCESSES
 _MAX_PLAYBOOK = 4_000
 _MAX_STEPS = 10
 

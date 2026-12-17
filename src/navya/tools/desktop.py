@@ -26,6 +26,21 @@ APP_PROCESSES: dict[str, frozenset[str]] = {
     "calculator": frozenset({"calculatorapp.exe", "applicationframehost.exe", "calc.exe"}),
     "paint": frozenset({"mspaint.exe"}),
 }
+# Programs that can run commands, change the system or reach everything: Navya never
+# controls them, whether through a skill or a per-task grant.
+FORBIDDEN_PROCESSES = frozenset({
+    "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe",
+    "regedit.exe", "rundll32.exe", "msiexec.exe", "explorer.exe", "taskmgr.exe", "mmc.exe",
+    "conhost.exe", "windowsterminal.exe", "openconsole.exe", "wt.exe", "bash.exe", "wsl.exe",
+    "python.exe", "pythonw.exe", "node.exe", "control.exe", "systemsettings.exe",
+    "whatsapp.root.exe", "whatsapp.exe", "regsvr32.exe", "schtasks.exe", "sc.exe",
+    "navya.exe", "ollama.exe", "claude.exe",
+})
+# Your everyday browser holds logged-in sessions; Navya reads the web with its own browser.
+BROWSER_PROCESSES = frozenset({
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
+    "iexplore.exe", "arc.exe",
+})
 _SHARED_HOST = "applicationframehost.exe"  # hosts every UWP app, so title must be exact
 # Keypad characters and the button names Windows apps use for them.
 KEYPAD: dict[str, str] = {
@@ -39,6 +54,14 @@ _CREDENTIAL_WORDS = re.compile(r"pass(word|phrase)?|pin\b|secret|token|credentia
 
 class DesktopAccessError(ValueError):
     """Raised when a desktop operation falls outside the allowlisted contract."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Grant:
+    name: str
+    launch: str
+    processes: frozenset[str]
+    allow_input: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +83,10 @@ class DesktopBackend(Protocol):
     def list_controls(self, handle: int) -> list[dict[str, str]]: ...
     def click(self, handle: int, control_name: str) -> None: ...
     def type_text(self, handle: int, control_name: str, text: str) -> None: ...
+    def pointer_element(self) -> dict[str, Any] | None: ...
+    def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None: ...
+    def highlight(self, rect: tuple[int, int, int, int]) -> None: ...
+    def click_point(self, x: int, y: int) -> None: ...
 
 
 def escape_keys(text: str) -> str:
@@ -157,12 +184,84 @@ class PywinautoBackend:
         except Exception:  # noqa: BLE001 - controls without the invoke pattern get a real click.
             target.click_input()
 
+    def pointer_element(self) -> dict[str, Any] | None:
+        try:
+            return _pywinauto_pointer_element()
+        except Exception:  # noqa: BLE001 - nothing readable under the pointer
+            return None
+
+    def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
+        return _find_text_on_screen(self._window(handle).wrapper_object().rectangle(), text)
+
+    def highlight(self, rect: tuple[int, int, int, int]) -> None:
+        _highlight_rect(rect)
+
+    def click_point(self, x: int, y: int) -> None:
+        from pywinauto import mouse
+
+        mouse.click(coords=(x, y))
+
     def type_text(self, handle: int, control_name: str, text: str) -> None:
         target = self._control(handle, control_name)
         if target.element_info.element.CurrentIsPassword:
             raise DesktopAccessError("Refusing to type into a password field.")
         target.set_focus()
         target.type_keys(escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
+
+
+def _pywinauto_pointer_element() -> dict[str, Any] | None:
+    from pywinauto import Desktop
+
+    from navya.takeover import cursor_position
+
+    x, y = cursor_position()
+    element = Desktop(backend="uia").from_point(x, y)
+    top = element.top_level_parent()
+    return {"name": str(element.element_info.name or ""),
+            "control_type": str(element.element_info.control_type),
+            "window": _window_info(int(top.handle))}
+
+
+def _find_text_on_screen(rect: Any, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
+    from PIL import ImageGrab
+
+    from navya.tools.ocr import windows_ocr_words
+
+    shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
+    wanted = [w for w in re.findall(r"\w+", text.casefold()) if w]
+    if not wanted:
+        return None
+    for line in windows_ocr_words(shot):
+        words = [re.sub(r"\W+", "", w.text.casefold()) for w in line]
+        for start in range(len(words) - len(wanted) + 1):
+            if words[start:start + len(wanted)] == wanted:
+                part = line[start:start + len(wanted)]
+                left, top = min(w.x for w in part), min(w.y for w in part)
+                right = max(w.x + w.width for w in part)
+                bottom = max(w.y + w.height for w in part)
+                label = " ".join(w.text for w in part)
+                return label, (int(rect.left + left), int(rect.top + top),
+                               int(rect.left + right), int(rect.top + bottom))
+    return None
+
+
+def _highlight_rect(rect: tuple[int, int, int, int]) -> None:
+    """Briefly outline where Navya is about to click (drawn twice to erase)."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+    hdc = user32.GetDC(None)
+    try:
+        boxes = [wintypes.RECT(rect[0] - p, rect[1] - p, rect[2] + p, rect[3] + p) for p in (2, 4, 6)]
+        for box in boxes:
+            user32.DrawFocusRect(hdc, ctypes.byref(box))
+        time.sleep(0.6)
+        for box in boxes:
+            user32.DrawFocusRect(hdc, ctypes.byref(box))
+    finally:
+        user32.ReleaseDC(None, hdc)
 
 
 class DesktopService:
@@ -185,6 +284,7 @@ class DesktopService:
             for app, exe in self.allowed_apps.items()
         }
         self.input_apps = set(self.allowed_apps)  # built-in apps accept clicks and typing
+        self._grants: set[str] = set()  # apps allowed for the current task only
         self._is_admin = is_admin
 
     def _guard(self) -> None:
@@ -218,6 +318,113 @@ class DesktopService:
         """Title matches the request AND an allowlisted executable owns the window."""
 
         return self._owner(window, wanted) is not None
+
+    # ----- any app: read, point, grant, click by text -----------------------
+    @staticmethod
+    def _private(window: WindowInfo) -> bool:
+        from navya.privacy import is_private
+
+        return is_private(window)
+
+    def list_windows(self) -> list[dict[str, str]]:
+        """Open windows with titles; private ones are left out entirely."""
+
+        listed = []
+        for window in self._backend.windows():
+            if not window.title.strip() or self._private(window):
+                continue
+            owner = self._owner(window, window.title)
+            process = window.process.casefold()
+            access = ("allowed" if owner in self.input_apps else "view only" if owner
+                      else "not allowed" if process in FORBIDDEN_PROCESSES | BROWSER_PROCESSES
+                      else "needs approval")
+            listed.append({"title": window.title, "process": window.process, "control": access})
+        return listed
+
+    def _find(self, title: str) -> WindowInfo:
+        if not title.strip():
+            front = self._backend.foreground()
+            if front is None:
+                raise DesktopAccessError("No window is in front.")
+            if self._private(front):
+                raise DesktopAccessError("The window in front is private; Navya does not read it.")
+            return front
+        wanted = title.casefold()
+        matches = [w for w in self._backend.windows() if wanted in w.title.casefold()]
+        public = [w for w in matches if not self._private(w)]
+        if matches and not public:
+            raise DesktopAccessError("That window is private; Navya does not read or control it.")
+        exact = [w for w in public if w.title.casefold() == wanted]
+        if exact:
+            return exact[0]
+        if len(public) != 1:
+            raise DesktopAccessError(
+                "No single window matches that title." if public else "No window has that title."
+            )
+        return public[0]
+
+    def read_window(self, title: str = "") -> dict[str, Any]:
+        """Accessibility snapshot of any non-private window (the front one by default)."""
+
+        window = self._find(title)
+        return {"window_title": window.title, "process": window.process,
+                "controls": self._backend.list_controls(window.handle)[:200]}
+
+    def pointer_context(self) -> dict[str, Any]:
+        """What "this" or "that" probably means: the control under the pointer."""
+
+        found = self._backend.pointer_element()
+        under: dict[str, Any] | None = None
+        if found is not None:
+            window = found["window"]
+            under = {"private": True} if self._private(window) else {
+                "name": found["name"], "control_type": found["control_type"],
+                "window_title": window.title,
+            }
+        front = self._backend.foreground()
+        front_title = "" if front is None else "[private window]" if self._private(front) else front.title
+        return {"under_pointer": under, "front_window": front_title}
+
+    def grant_app(self, title: str) -> dict[str, str]:
+        """Allow clicking and typing in one more app until the task ends."""
+
+        self._guard()
+        window = self._find(title)
+        process = window.process.casefold()
+        if process in FORBIDDEN_PROCESSES:
+            raise DesktopAccessError(f"{window.process} can run commands or change the system; "
+                                     "Navya never controls it.")
+        if process in BROWSER_PROCESSES:
+            raise DesktopAccessError("Your everyday browser is not controlled; Navya reads web "
+                                     "pages with its own browser instead.")
+        owner = self._owner(window, window.title)
+        if owner in self.input_apps:
+            return {"granted": owner, "window_title": window.title}
+        name = window.title.casefold() if process == _SHARED_HOST else process.removesuffix(".exe")
+        self.add_app(_Grant(name, "", frozenset({process}), True))
+        self._grants.add(name)
+        return {"granted": name, "window_title": window.title}
+
+    def clear_grants(self) -> None:
+        """End every per-task grant."""
+
+        for name in self._grants:
+            self.allowed_apps.pop(name, None)
+            self.app_processes.pop(name, None)
+            self.input_apps.discard(name)
+        self._grants.clear()
+
+    def click_text(self, window_title: str, text: str) -> dict[str, str]:
+        """Click visible text (for controls without a name), after highlighting it."""
+
+        handle = self._check_target(window_title)
+        found = self._backend.find_text(handle, text)
+        if found is None:
+            raise DesktopAccessError(f"No visible text {text!r} in that window.")
+        label, rect = found
+        self._backend.highlight(rect)
+        self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
+        return {"clicked_text": label}
 
     def open_app(self, app: str) -> dict[str, str]:
         """Launch an allowlisted application by its short name."""
@@ -356,6 +563,7 @@ class TypeTextArguments(ClickArguments):
 def register_desktop_tools(registry: ToolRegistry, service: DesktopService) -> None:
     """Register the desktop tools with their independent risk levels."""
 
+    register_any_app_tools(registry, service)
     registry.register(
         ToolDefinition(
             name="desktop.open_app",
@@ -429,3 +637,53 @@ def register_desktop_tools(registry: ToolRegistry, service: DesktopService) -> N
             ),
         )
     )
+
+
+class _NoArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReadWindowArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window_title: str = Field(default="", max_length=256)
+
+
+class ClickTextArguments(InspectWindowArguments):
+    text: str = Field(min_length=1, max_length=100)
+
+
+def register_any_app_tools(registry: ToolRegistry, service: DesktopService) -> None:
+    """Phase 2 tools: see any window, understand "this", and act on apps you allow."""
+
+    registry.register(ToolDefinition(
+        name="desktop.list_windows",
+        description="List open windows (private ones are left out) and whether Navya may control each.",
+        input_model=_NoArguments, risk=RiskLevel.READ_ONLY,
+        handler=lambda _a: {"windows": service.list_windows(), "untrusted_content": True},
+    ))
+    registry.register(ToolDefinition(
+        name="desktop.read_window",
+        description="Read the controls and text of any non-private window (empty title = the window in front).",
+        input_model=ReadWindowArguments, risk=RiskLevel.READ_ONLY,
+        handler=lambda a: {**service.read_window(ReadWindowArguments.model_validate(a).window_title),
+                           "untrusted_content": True},
+    ))
+    registry.register(ToolDefinition(
+        name="screen.pointer_context",
+        description="What is under the mouse pointer and which window is in front ('this', 'that').",
+        input_model=_NoArguments, risk=RiskLevel.READ_ONLY,
+        handler=lambda _a: {**service.pointer_context(), "untrusted_content": True},
+    ))
+    registry.register(ToolDefinition(
+        name="desktop.allow_app_for_task",
+        description="Ask the user to let Navya click and type in this window's app until the task ends.",
+        input_model=InspectWindowArguments, risk=RiskLevel.INTERACTIVE,
+        handler=lambda a: service.grant_app(InspectWindowArguments.model_validate(a).window_title),
+    ))
+    registry.register(ToolDefinition(
+        name="desktop.click_text",
+        description="Click visible text in an allowed window (for buttons without a name), after highlighting it.",
+        input_model=ClickTextArguments, risk=RiskLevel.INTERACTIVE,
+        handler=lambda a: service.click_text(ClickTextArguments.model_validate(a).window_title,
+                                             ClickTextArguments.model_validate(a).text),
+    ))

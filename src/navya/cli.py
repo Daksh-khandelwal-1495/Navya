@@ -158,7 +158,7 @@ def build_controller(
                 desktop.add_app(skill_app)
             except DesktopAccessError:
                 continue  # two skills defining one app: the first wins
-    return TaskController(
+    controller = TaskController(
         settings,
         registry,
         PolicyEngine(allowed_external=allowed_external),
@@ -167,6 +167,8 @@ def build_controller(
         observer=observer or (lambda message: console.print(message, markup=False)),
         skill_packs=packs,
     )
+    controller.task_end_hooks.append(desktop.clear_grants)
+    return controller
 
 
 def mode_banner(live: bool) -> str:
@@ -325,7 +327,10 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
     shots_dir = controller.settings.data_dir / "screenshots"
     before = _screenshots(shots_dir)
     with stop_controls(controller.settings, watch_user=live) as token:
-        result: TaskResult = controller.run(plan, token)
+        try:
+            result: TaskResult = controller.run(plan, token)
+        finally:
+            controller.end_task()
     _finish_screenshots(shots_dir, before, keep_screenshots)
     settings = controller.settings
     TaskHistory(

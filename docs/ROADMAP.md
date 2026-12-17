@@ -44,7 +44,7 @@ checked on real apps before it is called done.
    app you list are blacked out before any OCR, screenshot or cloud vision. (Beyond Skydive,
    which has no blackout zones.)
 
-### Phase 2: Any app, safely
+### Phase 2: Any app, safely — items 1 to 3 done 2026-12-17; item 4 uses local OCR text, vision for icons still to do
 1. **"This / that":** an observation of the control under the mouse pointer and the focused
    window, so "click that", "summarise this" work.
 2. **Read any app:** accessibility snapshot of whichever window is in front, read-only.

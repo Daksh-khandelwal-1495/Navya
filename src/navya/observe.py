@@ -12,6 +12,22 @@ _LIMIT = 1_500
 def describe_data(data: dict[str, Any]) -> str:
     """The useful part of a tool's data as one short piece of text."""
 
+    if "windows" in data:
+        listed = [f"{w['title']} ({w['process']}, {w['control']})" for w in data["windows"]]
+        return "open windows: " + ("; ".join(listed) or "none")
+    if "under_pointer" in data:
+        under = data["under_pointer"]
+        if not under:
+            pointed = "nothing readable"
+        elif under.get("private"):
+            pointed = "a private window"
+        else:
+            pointed = f"{under['name'] or '(no name)'} ({under['control_type']}) in '{under['window_title']}'"
+        return f"under the pointer: {pointed}; window in front: '{data.get('front_window', '')}'"
+    if "granted" in data:
+        return f"you may now click and type in '{data['window_title']}' until this task ends"
+    if "clicked_text" in data:
+        return f"clicked text: {data['clicked_text']}"
     if "files" in data:
         text = "files: " + (", ".join(data["files"]) or "no files yet")
         if data.get("folders"):
@@ -31,7 +47,10 @@ def describe_data(data: dict[str, Any]) -> str:
         names = [str(c["name"]) for c in data["controls"]]
         shown = [n for n in names if n.lower().startswith("display")]
         rest = [n for n in names if n not in shown]
-        return "; ".join([*shown, "controls: " + ", ".join(rest[:80])])
+        parts = [*shown, "controls: " + ", ".join(rest[:80])]
+        if data.get("window_title"):
+            parts.insert(0, f"window '{data['window_title']}'")
+        return "; ".join(parts)
     if "title" in data and "headings" in data:
         headings = "; ".join(str(h) for h in data["headings"][:15])
         text = str(data.get("visible_text", ""))[:800]

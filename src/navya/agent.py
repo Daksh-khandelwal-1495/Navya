@@ -465,6 +465,16 @@ class Agent:
             look("workspace.list_files", {})
         if _DEICTIC.search(goal):
             look("screen.pointer_context", {})  # "this"/"that": see what the user points at
+        # Obvious first steps, done before the model's first turn so it can answer at once
+        # (measured: the model's first move in these tasks was always exactly this step).
+        parts = skill.name.split("+")
+        if parts[0] == "info":
+            look("system.time", {})
+        if parts[0] == "web":
+            for url in memory.urls[:2]:
+                look("browser.read_page", {"url": url})
+        if parts[0] == "screen":
+            look("screen.read_text", {})
 
         def unmet() -> list[Any]:
             done = {r.tool_name for r in results if r.success or r.skipped}

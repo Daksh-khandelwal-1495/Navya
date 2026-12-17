@@ -85,6 +85,7 @@ possible, update docs, commit and push.
    reverting the default to `NAVYA_TWO_SPEED=0`. Record the decision in README and ROADMAP.
 
 ### 5.2 Phase 3 item 3: event-driven observation (medium)
+- PARTLY DONE: the harness now does obvious first steps itself (clock, URLs in the request, screen text). On 9 affected tasks Nemotron calls fell from 22 to 12; time 92 s before vs 101 s and 85 s in two runs after (free-tier noise). Still to do: wait for UI changes after input steps.
 - Goal: fewer model calls and less waiting after actions. Model time is 99.8% of task time, so
   the lever is fewer turns, not faster tools.
 - Ideas: after an input step, wait for the UI Automation tree (or OCR) to change before the

@@ -328,3 +328,29 @@ def test_window_hints_match_what_was_asked(goal: str, expected: str, absent: str
     controls = [{"name": "Document", "control_type": "Edit"}, {"name": "Bold", "control_type": "Button"}]
     hint = window_hint(goal, controls)
     assert expected in hint and absent not in hint
+
+
+@pytest.mark.parametrize(
+    "goal, first_tools",
+    [
+        ("What time is it right now?", ["system.time"]),
+        ("Open https://docs.example.org/ and tell me the page title.", ["browser.read_page"]),
+        ("Which page mentions rain: https://docs.example.org/ or https://news.example.org/today ?",
+         ["browser.read_page", "browser.read_page"]),
+        ("What does my screen say?", ["screen.read_text"]),
+    ],
+)
+def test_obvious_first_steps_are_done_before_the_first_model_call(
+    tmp_path: Path, goal: str, first_tools: list[str]
+) -> None:
+    model = Recorder(turn(answer="answered from what was already observed"))
+    outcome = agent(tmp_path, model)[0].run(goal)
+    assert [r.tool_name for r in outcome.results] == first_tools
+    assert len(model.calls) == 1
+    assert len(model.calls[0][1]["observations"]) == len(first_tools)
+
+
+def test_no_obvious_step_for_open_ended_goals(tmp_path: Path) -> None:
+    model = Recorder(turn(answer="x"))
+    outcome = agent(tmp_path, model)[0].run("Tell me a joke")
+    assert outcome.results == []

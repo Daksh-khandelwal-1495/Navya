@@ -109,7 +109,7 @@ possible, update docs, commit and push.
   clip under ~1 s).
 
 ### 5.5 Reliability items (small)
-- UI tests that create their own `tkinter.Tk()` (in `tests/test_phase1.py` and
+- DONE: window tests now share one Tk interpreter (were: UI tests that create their own `tkinter.Tk()` (in `tests/test_phase1.py` and
   `tests/test_conversation.py`) occasionally skip when Tk fails to read its own files; move
   them to the shared interpreter fixture in `tests/test_ui.py` or run them in a fresh process
   like the theme tests.

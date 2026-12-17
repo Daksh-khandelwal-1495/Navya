@@ -218,35 +218,6 @@ def test_takeover_watch_runs_only_for_live_tasks_and_can_be_turned_off(monkeypat
     assert started == [True, False]
 
 
-def test_window_overlay_follows_the_task(tmp_path: Path) -> None:
-    import tkinter
-
-    from navya.ui.app import NavyaApp
-
-    from .test_ui import pump
-
-    try:
-        root = tkinter.Tk()
-    except tkinter.TclError as exc:
-        pytest.skip(f"no display: {exc}")
-    root.withdraw()
-    try:
-        ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "x")
-        assert ui.overlay.state() == "withdrawn"
-        assert ui.overlay.attributes("-topmost") == 1
-        ui._set_busy(True)
-        assert ui.overlay.state() == "normal"
-        ui._events.put(("log", ("-> workspace.list_files", "step")))
-        pump(root, lambda: "workspace.list_files" in ui.overlay_text.get())
-        ui._events.put(("log", ("Paused: you moved the mouse.", "warning")))
-        pump(root, lambda: "Paused" in ui.overlay_text.get())
-        ui.overlay_stop.invoke()
-        ui._set_busy(False)
-        assert ui.overlay.state() == "withdrawn"
-    finally:
-        root.destroy()
-
-
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows input APIs")
 def test_real_input_readers_work() -> None:
     from navya.takeover import cursor_position, escape_down

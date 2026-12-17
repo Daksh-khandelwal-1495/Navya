@@ -309,3 +309,38 @@ def test_header_names_the_cloud_brain_when_configured(monkeypatch) -> None:
     monkeypatch.setenv("NAVYA_CLOUD_PROVIDER", "nvidia")
     monkeypatch.setenv("NAVYA_NVIDIA_API_KEY", "nvapi-x")
     assert app.default_ai_status().startswith("Cloud AI: nemotron-3-ultra-550b-a55b")
+
+
+def test_window_overlay_follows_the_task(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "x")
+    assert ui.overlay.state() == "withdrawn"
+    assert ui.overlay.attributes("-topmost") == 1
+    ui._set_busy(True)
+    assert ui.overlay.state() == "normal"
+    ui._events.put(("log", ("-> workspace.list_files", "step")))
+    pump(root, lambda: "workspace.list_files" in ui.overlay_text.get())
+    ui._events.put(("log", ("Paused: you moved the mouse.", "warning")))
+    pump(root, lambda: "Paused" in ui.overlay_text.get())
+    ui.overlay_stop.invoke()
+    ui._set_busy(False)
+    assert ui.overlay.state() == "withdrawn"
+    ui.close()
+
+
+def test_window_conversation_mode(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    from .test_conversation import Speaker, scripted
+
+    said: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "x",
+                  listen=scripted("List the files in my workspace", "goodbye"),
+                  speaker=lambda t: said.append(t) or Speaker())
+    ui.conversation.set(True)
+    ui.speak_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Conversation ended"))
+    assert "workspace.list_files" in ui.log.get("1.0", "end")
+    assert any("Okay" in s for s in said)
+    ui.close()

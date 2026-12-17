@@ -198,29 +198,3 @@ def test_talk_live_asks_approvals_by_voice(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli, "make_model", lambda _k, _t: object())
     result = CliRunner().invoke(cli.app, ["talk", "--live"], input="LIVE\n")
     assert result.exit_code == 0 and used == ["voice"]
-
-
-def test_window_conversation_mode(tmp_path) -> None:
-    import tkinter
-
-    from navya.ui.app import NavyaApp
-
-    from .test_ui import pump
-
-    try:
-        root = tkinter.Tk()
-    except tkinter.TclError as exc:
-        pytest.skip(f"no display: {exc}")
-    root.withdraw()
-    said: list[str] = []
-    try:
-        ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "x",
-                      listen=scripted("List the files in my workspace", "goodbye"),
-                      speaker=lambda t: said.append(t) or Speaker())
-        ui.conversation.set(True)
-        ui.speak_button.invoke()
-        pump(root, lambda: ui.status.get().startswith("Conversation ended"))
-        assert "workspace.list_files" in ui.log.get("1.0", "end")
-        assert any("Okay" in s for s in said)
-    finally:
-        root.destroy()

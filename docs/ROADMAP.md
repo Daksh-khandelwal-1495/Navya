@@ -53,7 +53,9 @@ checked on real apps before it is called done.
 4. **Vision fallback:** for apps without accessibility, the vision model locates the target and
    Navya highlights it on screen before an approved coordinate click.
 
-### Phase 3: Speed — items 1 and 2 done 2026-12-17 (benchmark in progress); item 3 not started
+### Phase 3: Speed — items 1 and 2 done 2026-12-17; item 3 not started
+
+Measured on the 38-task eval with NVIDIA's free tier (all 38/38): Ultra alone 569 s (slowest call 54.6 s); Lightning alone 1,110 s (it is slower per call); Ultra first with Lightning hedging calls over 12 s (the default) 527 s, slowest call 26.0 s.
 1. **Two-speed brain:** a fast model (Nemotron Lightning) for routine steps, the large model for
    planning and recovery.
 2. **Scoped plan approval:** approve "these steps in this app" once instead of each click, for

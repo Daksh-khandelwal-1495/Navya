@@ -77,7 +77,7 @@ skill recipe for real; Calculator 12×3 and 7+5 via local model for real.
 Each item: write failing tests first, implement, run the full checks, verify for real where
 possible, update docs, commit and push.
 
-### 5.1 Finish Phase 3 measurement (small)
+### 5.1 Finish Phase 3 measurement — DONE: hedged default 38/38 in 527 s, slowest call 26 s; kept
 1. Read `data/evals/*hedge-default.json` (or rerun `navya eval --model nvidia --label hedge-default`).
    Compare pass rate, total time and `slowest_call` with the Ultra baseline
    (`*full-after-phase2.json`: 38/38, 569 s, slowest 54.6 s) and `*lightning-only.json`.

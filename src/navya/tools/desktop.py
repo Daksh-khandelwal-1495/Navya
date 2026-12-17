@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import gc
 import re
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -133,8 +135,31 @@ def windows_is_admin() -> bool:
     return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined,unused-ignore]
 
 
+_UIA_EXECUTOR: ThreadPoolExecutor | None = None
+
+
+def _uia_executor() -> ThreadPoolExecutor:
+    """Single persistent thread for pywinauto UIA COM calls (STA-safe across tools)."""
+
+    global _UIA_EXECUTOR
+    if _UIA_EXECUTOR is None:
+        _UIA_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="navya-uia")
+    return _UIA_EXECUTOR
+
+
 class PywinautoBackend:
     """Real backend using subprocess (no shell) and Windows UI Automation."""
+
+    @staticmethod
+    def _uia_call(fn: Callable[[], Any]) -> Any:
+        def run() -> Any:
+            try:
+                return fn()
+            finally:
+                # Release UIA COM wrappers on the same STA thread that created them.
+                gc.collect()
+
+        return _uia_executor().submit(run).result()
 
     def launch(self, executable: str) -> None:
         if executable.startswith("shell:AppsFolder\\"):
@@ -144,9 +169,12 @@ class PywinautoBackend:
             subprocess.Popen([executable], shell=False)
 
     def windows(self) -> list[WindowInfo]:
-        from pywinauto import Desktop  # type: ignore[import-untyped]
+        def run() -> list[WindowInfo]:
+            from pywinauto import Desktop  # type: ignore[import-untyped]
 
-        return [_window_info(int(w.handle)) for w in Desktop(backend="uia").windows() if w.handle]
+            return [_window_info(int(w.handle)) for w in Desktop(backend="uia").windows() if w.handle]
+
+        return cast(list[WindowInfo], self._uia_call(run))
 
     def foreground(self) -> WindowInfo | None:
         if sys.platform != "win32":
@@ -157,7 +185,7 @@ class PywinautoBackend:
         return _window_info(int(handle)) if handle else None
 
     def focus(self, handle: int) -> None:
-        self._window(handle).wrapper_object().set_focus()
+        self._uia_call(lambda: self._window(handle).wrapper_object().set_focus())
         time.sleep(0.3)  # let Windows finish switching before the foreground check
 
     def _window(self, handle: int) -> Any:
@@ -169,30 +197,41 @@ class PywinautoBackend:
         return self._window(handle).child_window(title=name, found_index=0).wrapper_object()
 
     def list_controls(self, handle: int) -> list[dict[str, str]]:
-        controls: list[dict[str, str]] = []
-        for item in self._window(handle).wrapper_object().descendants()[:200]:
-            info = item.element_info
-            if info.name:
-                controls.append({"name": str(info.name), "control_type": str(info.control_type)})
-        return controls
+        def run() -> list[dict[str, str]]:
+            controls: list[dict[str, str]] = []
+            for item in self._window(handle).wrapper_object().descendants()[:200]:
+                info = item.element_info
+                if info.name:
+                    controls.append({"name": str(info.name), "control_type": str(info.control_type)})
+            return controls
+
+        return cast(list[dict[str, str]], self._uia_call(run))
 
     def click(self, handle: int, control_name: str) -> None:
-        target = self._control(handle, control_name)
-        try:
-            # UI Automation "invoke" presses the control directly, so it cannot land
-            # on the wrong spot while a window is still moving or restoring.
-            target.invoke()
-        except Exception:  # noqa: BLE001 - controls without the invoke pattern get a real click.
-            target.click_input()
+        def run() -> None:
+            target = self._control(handle, control_name)
+            try:
+                # UI Automation "invoke" presses the control directly, so it cannot land
+                # on the wrong spot while a window is still moving or restoring.
+                target.invoke()
+            except Exception:  # noqa: BLE001 - controls without the invoke pattern get a real click.
+                target.click_input()
+
+        self._uia_call(run)
 
     def pointer_element(self) -> dict[str, Any] | None:
         try:
-            return _pywinauto_pointer_element()
+            return cast(dict[str, Any] | None, self._uia_call(_pywinauto_pointer_element))
         except Exception:  # noqa: BLE001 - nothing readable under the pointer
             return None
 
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
-        return _find_text_on_screen(self._window(handle).wrapper_object().rectangle(), text)
+        return cast(
+            tuple[str, tuple[int, int, int, int]] | None,
+            self._uia_call(
+                lambda: _find_text_on_screen(self._window(handle).wrapper_object().rectangle(), text)
+            ),
+        )
 
     def highlight(self, rect: tuple[int, int, int, int]) -> None:
         _highlight_rect(rect)
@@ -203,14 +242,17 @@ class PywinautoBackend:
         mouse.click(coords=(x, y))
 
     def close_window(self, handle: int) -> None:
-        self._window(handle).wrapper_object().close()
+        self._uia_call(lambda: self._window(handle).wrapper_object().close())
 
     def type_text(self, handle: int, control_name: str, text: str) -> None:
-        target = self._control(handle, control_name)
-        if target.element_info.element.CurrentIsPassword:
-            raise DesktopAccessError("Refusing to type into a password field.")
-        target.set_focus()
-        target.type_keys(escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
+        def run() -> None:
+            target = self._control(handle, control_name)
+            if target.element_info.element.CurrentIsPassword:
+                raise DesktopAccessError("Refusing to type into a password field.")
+            target.set_focus()
+            target.type_keys(escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
+
+        self._uia_call(run)
 
 
 def _pywinauto_pointer_element() -> dict[str, Any] | None:
@@ -219,11 +261,18 @@ def _pywinauto_pointer_element() -> dict[str, Any] | None:
     from navya.takeover import cursor_position
 
     x, y = cursor_position()
-    element = Desktop(backend="uia").from_point(x, y)
-    top = element.top_level_parent()
-    return {"name": str(element.element_info.name or ""),
-            "control_type": str(element.element_info.control_type),
-            "window": _window_info(int(top.handle))}
+    element = top = None
+    try:
+        element = Desktop(backend="uia").from_point(x, y)
+        top = element.top_level_parent()
+        return {"name": str(element.element_info.name or ""),
+                "control_type": str(element.element_info.control_type),
+                "window": _window_info(int(top.handle))}
+    finally:
+        # Release COM wrappers on the thread that created them; a later GC on
+        # another thread would call IUnknown::Release across apartments.
+        element = top = None
+        gc.collect()
 
 
 def _find_text_on_screen(rect: Any, text: str) -> tuple[str, tuple[int, int, int, int]] | None:

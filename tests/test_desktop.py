@@ -210,3 +210,16 @@ def test_two_matching_windows_are_ambiguous_and_refused() -> None:
     with pytest.raises(DesktopAccessError, match="more than one"):
         service.click("Notepad", "Text editor")
     assert backend.calls == []
+
+
+def test_worker_thread_pointer_element_frees_com_before_main_gc() -> None:
+    import gc
+    from concurrent.futures import ThreadPoolExecutor
+
+    from navya.tools.desktop import PywinautoBackend
+
+    backend = PywinautoBackend()
+    for _ in range(2):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(backend.pointer_element).result(timeout=10)
+    gc.collect()

@@ -175,6 +175,7 @@ This runs 11 fixed tasks against a simulated Calculator, web pages, screen and w
 ## Documentation
 
 - `docs/ROADMAP.md`: comparison with Skydive and the phased plan.
+- `docs/HANDOFF.md`: current state and the remaining plan for the next agent.
 - `docs/SKILLS.md`: writing and enabling skills.
 
 - `docs/PRD.md`: product requirements and acceptance criteria.

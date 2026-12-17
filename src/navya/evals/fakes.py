@@ -235,7 +235,7 @@ class FakeWhatsApp:
 
         header = f"Contact info {self.self_name} (You)" if self.trap != "header" else "Contact info Mom"
         texts = ["(You)", "Message yourself"] if self.trap != "subtitle" else ["online"]
-        box = f"Type a message to {self.self_name}" if self.trap != "box" else "Type a message to Mom"
+        box = f"Type a message to {self.self_name}" if self.trap != "box" else ""
         return ChatState(header, texts, box)
 
     def type_and_send(self, text: str) -> None:

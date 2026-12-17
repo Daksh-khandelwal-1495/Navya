@@ -60,6 +60,14 @@ def test_rejects_unsafe_text(text: str) -> None:
     assert app.sent == []
 
 
+def test_message_box_may_show_a_number_instead_of_your_name() -> None:
+    app = FakeWhatsApp(self_name="@Daksh.Kh")
+    service, _ = messenger(app)
+    app.chat_state = lambda: __import__("navya.tools.messaging", fromlist=["ChatState"]).ChatState(  # type: ignore[method-assign]
+        "Contact info @Daksh.Kh (You)", ["(You)", "Message yourself"], "Type a message to +00 0000 000 000")
+    assert service.send_to_self("hi")["verified"] is True
+
+
 def test_unverified_send_is_reported_not_claimed() -> None:
     service, _ = messenger(FakeWhatsApp(self_name="@Daksh.Kh", drops_messages=True))
     with pytest.raises(MessagingError, match="could not confirm"):
@@ -138,3 +146,19 @@ def test_policy_external_tools_are_named_not_inferred() -> None:
     assert policy.evaluate(RiskLevel.EXTERNAL_SIDE_EFFECT, SELF_MESSAGE_TOOL).requires_approval
     assert not policy.evaluate(RiskLevel.EXTERNAL_SIDE_EFFECT, "email.send").allowed
     assert not policy.evaluate(RiskLevel.PROHIBITED, SELF_MESSAGE_TOOL).allowed
+
+
+@pytest.mark.parametrize(
+    "seen, ok",
+    [
+        ("hi, how are you?", True),
+        ("hi how are yau", True),          # small OCR errors are fine
+        ("Type a message", False),          # placeholder: nothing was typed
+        ("", False),
+        ("completely different", False),
+    ],
+)
+def test_typed_text_must_be_visible_in_the_box_before_sending(seen: str, ok: bool) -> None:
+    from navya.tools.messaging import looks_typed
+
+    assert looks_typed(seen, "hi, how are you?") is ok

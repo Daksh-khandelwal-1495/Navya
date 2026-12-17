@@ -29,6 +29,19 @@ _HEADER = re.compile(r"^Contact info (?P<name>.+) \(You\)$")
 _MAX_CHARS = 500
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
+def looks_typed(seen: str, message: str) -> bool:
+    """Whether OCR of the message box shows the message (allowing small OCR errors)."""
+
+    wanted, found = _words(message), set(_words(seen))
+    if not wanted or not found or _words(seen) == ["type", "a", "message"]:
+        return False
+    return sum(word in found for word in wanted) / len(wanted) >= 0.5
+
+
 class MessagingError(ValueError):
     """The message was not sent (or could not be confirmed); never retried automatically."""
 
@@ -76,7 +89,9 @@ class WhatsAppSelfMessenger:
     def _own_name(self, state: ChatState) -> str:
         match = _HEADER.match(state.header.strip())
         name = match.group("name") if match else ""
-        if not name or "Message yourself" not in state.texts or state.box != f"Type a message to {name}":
+        # The header ("... (You)") and the "Message yourself" line identify your own chat.
+        # The message box label varies (your name or your number), so it must only exist.
+        if not name or "Message yourself" not in state.texts or not state.box.startswith("Type a message to "):
             raise MessagingError("The open chat is not your own chat; nothing was sent.")
         return name
 
@@ -96,7 +111,9 @@ class WhatsAppSelfMessenger:
         self.app.type_and_send(message)
         for _ in range(self.checks):
             self.wait()
-            if any(message in seen for seen in self.app.conversation()):
+            if any(message in seen or (looks_typed(seen, message)
+                   and len(_words(seen)) <= len(_words(message)) + 3)
+                   for seen in self.app.conversation()):
                 return {"sent_to": f"your own chat ({name})", "verified": True}
         raise MessagingError(
             "The message was typed and sent, but Navya could not confirm it appeared. "
@@ -148,10 +165,14 @@ class PywinautoWhatsApp:
                  and str(i.element_info.name or "") in {"", "Search or start a new chat"}]
         if not boxes:
             raise MessagingError("Could not find WhatsApp's search box.")
+        from pywinauto import keyboard
+
         box = min(boxes, key=lambda i: i.rectangle().left)
         box.click_input()
-        box.type_keys("^a{BACKSPACE}")
-        box.type_keys(escape_keys(text), with_spaces=True)
+        time.sleep(0.3)
+        keyboard.send_keys("^a{BACKSPACE}")
+        keyboard.send_keys(escape_keys(text), with_spaces=True)
+        time.sleep(1.5)  # results load as you type
 
     def results(self) -> list[str]:
         return [str(i.element_info.name) for i in self._items()
@@ -174,15 +195,45 @@ class PywinautoWhatsApp:
                 box = label
         return ChatState(header, texts, box)
 
+    def _message_box(self) -> Any:
+        return next(i for i in self._items() if str(i.element_info.control_type) == "Edit"
+                    and str(i.element_info.name or "").startswith("Type a message to "))
+
+    def _read_area(self, rect: Any, pad: int = 15) -> str:
+        """Local OCR of a screen area (WhatsApp does not expose message text otherwise)."""
+
+        from PIL import ImageGrab
+
+        from navya.tools.ocr import windows_ocr_lines
+
+        shot = ImageGrab.grab(bbox=(rect.left - 10, rect.top - pad, rect.right, rect.bottom + pad),
+                              all_screens=True)
+        shot = shot.resize((shot.width * 2, shot.height * 2))
+        return " ".join(line.text for line in windows_ocr_lines(shot))
+
     def type_and_send(self, text: str) -> None:
-        box = next(i for i in self._items() if str(i.element_info.control_type) == "Edit"
-                   and str(i.element_info.name or "").startswith("Type a message to "))
+        from pywinauto import keyboard
+
+        box = self._message_box()
         box.click_input()
-        box.type_keys(escape_keys(text), with_spaces=True)
-        box.type_keys("{ENTER}")
+        time.sleep(0.3)
+        # WhatsApp's web view ignores per-control typing; keystrokes after a click arrive.
+        keyboard.send_keys(escape_keys(text), with_spaces=True)
+        time.sleep(0.6)
+        if not looks_typed(self._read_area(self._message_box().rectangle()), text):
+            keyboard.send_keys("^a{BACKSPACE}")
+            raise MessagingError("Typing did not reach WhatsApp's message box; nothing was sent.")
+        keyboard.send_keys("{ENTER}")
 
     def conversation(self) -> list[str]:
-        return [str(i.element_info.name or "") for i in self._items()]
+        from PIL import ImageGrab
+
+        from navya.tools.ocr import windows_ocr_lines
+
+        names = [str(i.element_info.name or "") for i in self._items()]
+        rect = self._window().wrapper_object().rectangle()
+        shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
+        return [*names, *(line.text for line in windows_ocr_lines(shot))]
 
 
 class SelfMessageArguments(BaseModel):

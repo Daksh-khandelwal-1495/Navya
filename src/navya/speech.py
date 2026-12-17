@@ -19,12 +19,27 @@ _SCRIPT = (
 _MAX_CHARS = 600
 
 
-def speak(text: str, popen: Any = subprocess.Popen) -> None:
+class Speech:
+    """A reply being spoken; it can be stopped when the user talks over it."""
+
+    def __init__(self, process: Any) -> None:
+        self._process = process
+
+    @property
+    def active(self) -> bool:
+        return self._process.poll() is None
+
+    def stop(self) -> None:
+        if self.active:
+            self._process.terminate()
+
+
+def speak(text: str, popen: Any = subprocess.Popen) -> Speech | None:
     """Start speaking ``text`` in the background and return immediately."""
 
     words = " ".join(text.split())[:_MAX_CHARS]
     if not words:
-        return
+        return None
     process = popen(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _SCRIPT],
         stdin=subprocess.PIPE,
@@ -35,3 +50,4 @@ def speak(text: str, popen: Any = subprocess.Popen) -> None:
     )
     process.stdin.write(words)
     process.stdin.close()
+    return Speech(process)

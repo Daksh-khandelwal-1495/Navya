@@ -842,3 +842,53 @@ def skills_disable(name: Annotated[str, typer.Argument(help="Skill name.")]) -> 
     _, _, trust = _skill_catalogue()
     trust.disable(name)
     console.print(f"Disabled {name}.", markup=False)
+
+
+def spoken_reply(outcome: Any) -> str:
+    """What Navya says back after a spoken request."""
+
+    if any(r.skipped for r in outcome.results):
+        return "That needs real actions. Start talk with live actions to do it."
+    if outcome.answer:
+        return str(scrub(outcome.answer))
+    if outcome.error:
+        return f"I could not finish: {scrub(outcome.error)}"
+    return "Done."
+
+
+@app.command()
+def talk(
+    model: Annotated[str, typer.Option("--model", help="auto, nvidia, cloud or ollama.")] = "auto",
+    live: Annotated[bool, LIVE_OPTION] = False,
+) -> None:
+    """Talk to Navya: it acts, answers aloud and listens again. Say "stop listening" to end."""
+
+    from navya import conversation, speech, voice
+
+    infos = [t for t in tool_infos(build_controller().registry) if t.name != "system.echo"]
+    try:
+        engine = make_model(model, infos)
+    except PlanningError as exc:
+        console.print(f"Agent unavailable: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    if live:
+        confirm_live()
+    approver = conversation.voice_approver(voice.listen_once, speech.speak) if live else None
+    controller = build_controller(live=live, approver=approver)
+    history: list[dict[str, str]] = []
+
+    def respond(heard: str) -> str:
+        with stop_controls(controller.settings, watch_user=live) as token:
+            outcome = Agent(engine, controller, infos).run(heard, token, history=history)
+        for item in outcome.results:
+            console.print(f"  - {describe(item)}", markup=False, soft_wrap=True)
+        reply = spoken_reply(outcome)
+        history[:] = [*history, {"request": heard, "answer": reply}][-5:]
+        return reply
+
+    console.print(f"Listening ({mode_banner(live)}). Say 'stop listening' to end.", markup=False)
+    conversation.Conversation(
+        voice.listen_once, speech.speak, respond,
+        notify=lambda message: console.print(message, markup=False, soft_wrap=True),
+    ).run()
+    console.print("Conversation ended.", markup=False)

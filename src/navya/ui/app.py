@@ -153,6 +153,7 @@ class NavyaApp:
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
+        self.conversation = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root, value="Ready.")
         self._busy = False
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
@@ -307,6 +308,9 @@ class NavyaApp:
         self.voice_check = ttk.Checkbutton(options, text="Speak replies", variable=self.speak_replies,
                                            style="Switch.TCheckbutton")
         self.voice_check.pack(side="right", padx=16)
+        self.conversation_check = ttk.Checkbutton(
+            options, text="Conversation", variable=self.conversation, style="Switch.TCheckbutton")
+        self.conversation_check.pack(side="right")
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
@@ -446,6 +450,9 @@ class NavyaApp:
     def speak(self) -> None:
         if self._busy:
             return
+        if self.conversation.get():
+            self.talk()
+            return
         self._set_busy(True)
         self.status.set("Listening... speak now.")
 
@@ -454,6 +461,29 @@ class NavyaApp:
                 self._events.put(("heard", self.listen()))
             except RuntimeError as exc:
                 self._events.put(("unheard", str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def talk(self) -> None:
+        """Continuous spoken conversation; say "stop listening" to end."""
+
+        from navya.conversation import Conversation
+
+        self._set_busy(True)
+        self.status.set("Conversation: speak whenever you like; say 'stop listening' to end.")
+        mode, live = self.mode.get(), self.live.get()
+
+        def respond(heard: str) -> str:
+            self._events.put(("fill", heard))
+            state = self.session.run(heard, mode, live)
+            return self.session.last_answer or f"Finished: {state.replace('_', ' ')}."
+
+        def work() -> None:
+            Conversation(
+                self.listen, self.speaker, respond,
+                notify=lambda message: self._events.put(("log", (message, "info"))),
+            ).run()
+            self._events.put(("conversation_end", None))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -545,6 +575,12 @@ class NavyaApp:
                         self.speaker(self.session.last_answer or f"Finished: {value.replace('_', ' ')}.")
                 elif kind == "summon":
                     self.summon()
+                elif kind == "fill":
+                    self._fill(value)
+                elif kind == "conversation_end":
+                    self._set_busy(False)
+                    self.status.set("Conversation ended.")
+                    self._refresh_history()
                 elif kind == "ai":
                     self.ai_label.configure(text=value)
                 elif kind == "heard":

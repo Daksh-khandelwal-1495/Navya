@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from navya import cli
 from navya.agent import Agent
@@ -98,6 +99,23 @@ class UiSession:
             stale.unlink(missing_ok=True)
         # ``navya stop`` / ``navya pause`` from a terminal work on window tasks too.
         self._token = CancellationToken(stop_file=stop_file, pause_file=pause_file)
+        watcher = None
+        if live and os.environ.get("NAVYA_TAKEOVER", "1") != "0":
+            from navya.takeover import TakeoverMonitor
+
+            watcher = TakeoverMonitor(self._token, notify=lambda m: self.emit(m, "warning"))
+            watcher.start()
+        try:
+            return self._run_task(goal, kind, name, live, controller, settings, stop_file)
+        finally:
+            if watcher is not None:
+                watcher.stop()
+
+    def _run_task(
+        self, goal: str, kind: str, name: str, live: bool, controller: TaskController,
+        settings: Any, stop_file: Path,
+    ) -> str:
+        assert self._token is not None
         self.emit(f"{cli.mode_banner(live)} - {goal}", "heading")
         shots = settings.data_dir / "screenshots"
         before = cli._screenshots(shots)

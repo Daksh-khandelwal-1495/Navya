@@ -177,6 +177,7 @@ class NavyaApp:
     def close(self) -> None:
         if self._hotkey is not None:
             self._hotkey.stop()
+        self.overlay.destroy()
 
     def summon(self) -> None:
         """Bring the window forward and start listening, like a wake shortcut."""
@@ -222,12 +223,47 @@ class NavyaApp:
         main = ttk.Frame(root, padding=(20, 8, 20, 12))
         main.grid(row=1, column=1, sticky="nsew")
         self._build_main(main)
+        self._build_overlay()
         self._layout(force=True)
         root.bind("<Configure>", self._on_resize, add="+")
         try:
             _dark_title_bar(root)
         except (OSError, AttributeError, tk.TclError):
             pass
+
+    def _build_overlay(self) -> None:
+        """A small always-on-top bar at the top of the screen while Navya works."""
+
+        self.overlay = tk.Toplevel(self.root, bg=CARD)
+        self.overlay.withdraw()
+        self.overlay.overrideredirect(True)
+        self.overlay.attributes("-topmost", True)
+        try:
+            self.overlay.attributes("-alpha", 0.94)
+        except tk.TclError:
+            pass
+        self.overlay_text = tk.StringVar(self.root, value="Navya is starting...")
+        bar = ttk.Frame(self.overlay, padding=(14, 8))
+        bar.pack(fill="both", expand=True)
+        ttk.Label(bar, text="Navya", style="Section.TLabel").pack(side="left")
+        ttk.Label(bar, textvariable=self.overlay_text, width=48).pack(side="left", padx=10)
+        self.overlay_stop = ttk.Button(bar, text="Stop", command=self.session.stop)
+        self.overlay_stop.pack(side="right")
+        ttk.Button(bar, text="Resume", command=self.session.resume).pack(side="right", padx=4)
+        ttk.Button(bar, text="Pause", command=self.session.pause).pack(side="right")
+        ttk.Label(bar, text="Move mouse: pause · Esc Esc: stop", style="Muted.TLabel").pack(
+            side="right", padx=10)
+
+    def _show_overlay(self, show: bool) -> None:
+        if not show:
+            self.overlay.withdraw()
+            return
+        self.overlay.update_idletasks()
+        width = self.overlay.winfo_reqwidth()
+        x = (self.overlay.winfo_screenwidth() - width) // 2
+        self.overlay.geometry(f"+{max(x, 0)}+8")
+        self.overlay.deiconify()
+        self.overlay.lift()
 
     def _build_sidebar(self, frame: ttk.Frame) -> None:
         ttk.Label(frame, text="RECENT TASKS", style="Section.TLabel").pack(anchor="w")
@@ -336,6 +372,8 @@ class NavyaApp:
     def _write(self, text: str, kind: str) -> None:
         if kind == "step" and text.startswith("-> "):
             text = text[3:]
+        if kind in {"step", "warning", "heading"} and hasattr(self, "overlay_text"):
+            self.overlay_text.set(text.strip()[:80])
         if kind == "heading":
             text = "\n" + text
         elif kind == "answer":
@@ -387,8 +425,10 @@ class NavyaApp:
             widget.configure(state="normal" if busy else "disabled")
         if busy:
             self.progress.start(12)
+            self.overlay_text.set("Working...")
         else:
             self.progress.stop()
+        self._show_overlay(busy)
 
     def start(self) -> None:
         goal = self.goal.get("1.0", "end").strip()

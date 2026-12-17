@@ -13,9 +13,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from navya.privacy import capture_private_safe
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel
-from navya.tools.screenshot import capture_primary_display
 
 _MAX_CHARS = 5_000
 
@@ -112,18 +112,23 @@ def windows_ocr(image: Any) -> str:
 
 def register_ocr_tool(
     registry: ToolRegistry,
-    capture: Callable[[], Any] = capture_primary_display,
+    capture: Callable[[], Any] = capture_private_safe,
     recognize: Callable[[Any], str | list[OcrLine]] = windows_ocr_lines,
 ) -> None:
     """Register ``screen.read_text``: one capture, OCR in memory, Markdown out."""
 
     def read(_arguments: BaseModel) -> dict[str, Any]:
-        found = recognize(capture())
+        image = capture()
+        found = recognize(image)
         if isinstance(found, str):
             text, kind = found, "text"
         else:
             text, kind = lines_to_markdown(found), "markdown"
-        return {"text": text[:_MAX_CHARS], "format": kind, "untrusted_content": True}
+        data: dict[str, Any] = {"text": text[:_MAX_CHARS], "format": kind, "untrusted_content": True}
+        hidden = getattr(image, "info", {}).get("navya_hidden", 0) if image is not None else 0
+        if hidden:
+            data["private_windows_hidden"] = hidden
+        return data
 
     registry.register(
         ToolDefinition(

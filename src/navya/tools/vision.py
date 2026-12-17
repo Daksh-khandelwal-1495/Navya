@@ -12,9 +12,9 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from navya.privacy import capture_private_safe
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel
-from navya.tools.screenshot import capture_primary_display
 
 DESCRIBE_TOOL = "screen.describe"
 _PROMPT = (
@@ -50,7 +50,7 @@ def screenshot_png(image: Any, max_width: int = _MAX_WIDTH) -> bytes:
 def register_vision_tool(
     registry: ToolRegistry,
     vision: VisionModel,
-    capture: Callable[[], Any] = capture_primary_display,
+    capture: Callable[[], Any] = capture_private_safe,
 ) -> None:
     def describe(arguments: BaseModel) -> dict[str, Any]:
         question = DescribeScreenArguments.model_validate(arguments).question.strip()

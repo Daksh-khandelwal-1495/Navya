@@ -102,6 +102,9 @@ navya agent "..." --model cloud
 - **Summon:** press **Ctrl+Alt+N** anywhere to bring Navya forward and start listening (change with `NAVYA_HOTKEY`). Windows reports only that key combination to Navya.
 - **Voice:** **Speak** dictates a request (offline Windows recogniser); **Speak replies** reads answers aloud (offline Windows voice).
 - **Follow-ups:** the agent remembers the last five exchanges, so "now save that to time.txt" works. **New conversation** forgets them. In a terminal: `navya chat --live --speak`.
+- **Take back control:** during real actions, moving the mouse pauses Navya and pressing **Esc twice** stops it (Navya's own clicks and approval dialogs do not count). Turn off with `NAVYA_TAKEOVER=0`.
+- **Overlay:** while a task runs, a small bar at the top of the screen shows the current step with Pause, Resume and Stop.
+- **Privacy zones:** password managers, banking pages, private browsing and anything in `NAVYA_PRIVATE_APPS` (program names or title words, comma separated) are blacked out before any OCR, saved screenshot or cloud vision.
 - **Cloud vision (optional, off by default):** with `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`, the agent may use `screen.describe` when local OCR is not enough (pictures, charts). It sends one downscaled screenshot to NVIDIA's `nemotron-3.5-super-vl` model and gets the screen back as Markdown. Each screenshot needs your approval.
 - **WhatsApp, your own chat only:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared. Sending to anyone else is refused.
 
@@ -164,6 +167,9 @@ This runs 11 fixed tasks against a simulated Calculator, web pages, screen and w
 - Click and type bring the approved window to the front first, and refuse if two windows match the title.
 
 ## Documentation
+
+- `docs/ROADMAP.md`: comparison with Skydive and the phased plan.
+- `docs/SKILLS.md`: writing and enabling skills.
 
 - `docs/PRD.md`: product requirements and acceptance criteria.
 - `docs/ARCHITECTURE.md`: components, data flow, interfaces.

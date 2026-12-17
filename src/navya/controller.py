@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from typing import Any, ClassVar
@@ -62,9 +63,24 @@ class CancellationToken:
     def __init__(self, stop_file: Path | None = None, pause_file: Path | None = None) -> None:
         self.stop_file = stop_file
         self.pause_file = pause_file
+        self._navya_acting = 0  # >0 while Navya acts or waits for an approval
         self._cancel = Event()
         self._running = Event()
         self._running.set()
+
+    @property
+    def takeover_paused_for_navya(self) -> bool:
+        """True while Navya's own actions or approval dialogs move the mouse."""
+
+        return self._navya_acting > 0
+
+    @contextmanager
+    def takeover_suspended(self) -> Iterator[None]:
+        self._navya_acting += 1
+        try:
+            yield
+        finally:
+            self._navya_acting -= 1
 
     def cancel(self) -> None:
         """Request cancellation of the active task (also wakes a paused task)."""
@@ -310,11 +326,12 @@ class TaskController:
                     call.arguments,
                     f"{definition.description} (risk: {decision.risk.value})",
                 )
-                approved = (
-                    self.approver(request)
-                    and self.approvals.grant(request.nonce)
-                    and self.approvals.consume(plan.task_id, call.name, call.arguments)
-                )
+                with token.takeover_suspended():
+                    approved = (
+                        self.approver(request)
+                        and self.approvals.grant(request.nonce)
+                        and self.approvals.consume(plan.task_id, call.name, call.arguments)
+                    )
                 if not approved:
                     return stop(
                         call,
@@ -392,9 +409,13 @@ class TaskController:
         failure = "Tool failed."
         for attempt in range(retries + 1):
             executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="navya-tool")
-            future = executor.submit(definition.handler, arguments)
+            with token.takeover_suspended():
+                future = executor.submit(definition.handler, arguments)
+                finished = self._await_safely(future, timeout, token)
             try:
-                if not self._await(future, timeout, token):
+                if isinstance(finished, BaseException):
+                    raise finished
+                if not finished:
                     message = "Task cancelled while the tool was running; it may still finish."
                     self._audit(
                         plan, definition.name, raw_arguments, definition.risk, "allowed",
@@ -432,6 +453,17 @@ class TaskController:
                 failure + suffix,
             )
         return ToolResult(tool_name=definition.name, success=False, message=failure)
+
+    @classmethod
+    def _await_safely(
+        cls, future: Future[Any], timeout: float, token: CancellationToken
+    ) -> bool | BaseException:
+        """Wait for a tool, returning (not raising) a timeout so cleanup stays in one place."""
+
+        try:
+            return cls._await(future, timeout, token)
+        except TimeoutError as exc:
+            return exc
 
     @staticmethod
     def _await(future: Future[Any], timeout: float, token: CancellationToken) -> bool:

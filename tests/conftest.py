@@ -72,6 +72,7 @@ def no_env_file(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPa
     for name in [n for n in os.environ if n.startswith("NAVYA_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("NAVYA_ENV_FILE", str(tmp_path_factory.getbasetemp() / "no.env"))
+    monkeypatch.setenv("NAVYA_TAKEOVER", "0")  # never react to the developer's real mouse
 
 
 @pytest.fixture(autouse=True)

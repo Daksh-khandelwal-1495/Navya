@@ -1,0 +1,76 @@
+# Navya roadmap: matching and beating Skydive
+
+Last updated 2026-12-17.
+
+## 1. What Skydive (macOS) does
+
+Skydive launched on 14 December 2026 as a mode of the ChatGPT desktop app for macOS (Pro and
+Business Premium plans). From OpenAI's announcement and early reviews:
+
+| Capability | Skydive |
+|---|---|
+| Control | Sees the screen and clicks, types and navigates **any app** (reviewers used Photoshop and calendars) |
+| Perception | Streams **live video** of the desktop to the model instead of screenshots; OpenAI claims 10x to 26x faster than its earlier computer use |
+| Interface | **Voice-first**, speak while it works, typed input also; understands "that" / "this" from what is on screen |
+| Taking over | Moving the mouse takes control back; **Esc twice** stops; a Stop button |
+| Feedback | A small bar at the top of the screen with brief activity updates |
+| Safety | Pauses a few seconds before sending messages or deleting files; screen video and audio not saved |
+| Limits | Mac only, paid plans only, cloud only, shared usage allowance; no "blackout zones" for sensitive windows; reviewers report wrong-app mistakes and having to stop it; cannot run while the Mac is locked |
+
+## 2. Where Navya stands
+
+| Area | Navya today | Gap to Skydive | Where Navya is already ahead |
+|---|---|---|---|
+| App control | Allowlisted apps (Notepad, Calculator, Paint) plus skills (Clock), WhatsApp own-chat, web reading | Cannot operate arbitrary apps | Exact per-action approvals, skills that pin what each app may do |
+| Perception | Accessibility trees, local OCR as Markdown, opt-in cloud vision | No continuous perception; no "this/that" grounding | Screen stays on the PC by default |
+| Speed | One model turn per few steps, 3 to 15 s per turn | Much slower | Free local model and free NVIDIA tier |
+| Voice | Push-to-talk, spoken replies, Ctrl+Alt+N summon | No continuous conversation, no barge-in | Offline speech |
+| Taking over | Stop/Pause buttons, `navya stop`, Ctrl+C | No mouse or Esc takeover | |
+| Feedback | Activity log in the main window | No on-screen overlay | |
+| Safety and trust | Dry run, policy, approvals, hash-chained audit, eval suite | | **Privacy zones** are missing on both sides: an opportunity |
+| Platform | Windows, now | | Skydive has no Windows version yet |
+
+## 3. Phased plan
+
+Each phase is built test-first, measured with `navya eval` where it touches the agent, and
+checked on real apps before it is called done.
+
+### Phase 1: You stay in charge (control and feel) — done 2026-12-17
+1. **Take back control:** moving the mouse while Navya works pauses it; pressing **Esc twice**
+   stops it. Navya's own clicks do not count. (Skydive parity.)
+2. **Live overlay:** a small always-on-top bar at the top of the screen showing the current
+   step, with Pause and Stop. (Skydive parity.)
+3. **Privacy zones:** windows of password managers, banking sites, private browsing and any
+   app you list are blacked out before any OCR, screenshot or cloud vision. (Beyond Skydive,
+   which has no blackout zones.)
+
+### Phase 2: Any app, safely
+1. **"This / that":** an observation of the control under the mouse pointer and the focused
+   window, so "click that", "summarise this" work.
+2. **Read any app:** accessibility snapshot of whichever window is in front, read-only.
+3. **Control any app for one task:** a single approval grants control of one named app for one
+   task (never shells or system tools), instead of needing a skill first.
+4. **Vision fallback:** for apps without accessibility, the vision model locates the target and
+   Navya highlights it on screen before an approved coordinate click.
+
+### Phase 3: Speed
+1. **Two-speed brain:** a fast model (Nemotron Lightning) for routine steps, the large model for
+   planning and recovery.
+2. **Scoped plan approval:** approve "these steps in this app" once instead of each click, for
+   interactive (not external or destructive) steps.
+3. **Event-driven observation:** react to accessibility events instead of re-inspecting windows.
+
+### Phase 4: Voice-first conversation
+1. Conversation mode: listen, act, speak, listen again, with barge-in to interrupt.
+2. Spoken approvals ("yes, send it") alongside the dialog.
+3. Evaluate a stronger offline recogniser (for example Whisper-class models) against the
+   Windows recogniser.
+
+### Phase 5: Breadth and reliability
+1. Skills for installed apps: Sticky Notes, Microsoft To Do, Media Player, Calendar, VLC.
+2. **Learn an app:** generate a draft skill from an app's accessibility tree for the user to
+   review and enable.
+3. Real-app smoke tests alongside the simulated eval suite.
+
+### Phase 6: Continuous perception (research)
+Low-frame-rate local screen understanding and on-device vision models when hardware allows.

@@ -28,6 +28,7 @@ from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
 from navya.planners.openai_compat import NVIDIA_DEFAULT_MODEL, OpenAICompatibleModel
 from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
+from navya.privacy import capture_private_safe
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.skillpacks import SkillTrust, discover
@@ -129,7 +130,9 @@ def build_controller(
     files = WorkspaceService(settings.workspace_root)
     register_workspace_tools(registry, files)
     register_folder_opener(registry, files)
-    register_screenshot_tool(registry, ScreenshotService(settings.data_dir / "screenshots"))
+    register_screenshot_tool(
+        registry, ScreenshotService(settings.data_dir / "screenshots", capture_image=capture_private_safe)
+    )
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
     allowed_external: frozenset[str] = frozenset()
     if self_messaging_enabled():
@@ -279,8 +282,11 @@ def stop_file(settings: Settings) -> Path:
 
 
 @contextmanager
-def stop_controls(settings: Settings) -> Iterator[CancellationToken]:
-    """Emergency stop for one task: Ctrl+C or ``navya stop`` from another terminal."""
+def stop_controls(settings: Settings, watch_user: bool = False) -> Iterator[CancellationToken]:
+    """Emergency stop for one task: Ctrl+C or ``navya stop`` from another terminal.
+
+    For live tasks it also lets you take over: move the mouse to pause, Esc twice to stop.
+    """
 
     path = stop_file(settings)
     path.unlink(missing_ok=True)  # a stale request must not block a new task
@@ -295,9 +301,19 @@ def stop_controls(settings: Settings) -> Iterator[CancellationToken]:
         console.print("Stop requested.", markup=False)
 
     previous = signal.signal(signal.SIGINT, interrupt)
+    watcher = None
+    if watch_user and os.environ.get("NAVYA_TAKEOVER", "1") != "0":
+        from navya import takeover
+
+        watcher = takeover.TakeoverMonitor(
+            token, notify=lambda message: console.print(message, markup=False, style="bold yellow")
+        )
+        watcher.start()
     try:
         yield token
     finally:
+        if watcher is not None:
+            watcher.stop()
         signal.signal(signal.SIGINT, previous)
 
 
@@ -308,7 +324,7 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
     controller = build_controller(live=live, approver=cli_approver if live else None)
     shots_dir = controller.settings.data_dir / "screenshots"
     before = _screenshots(shots_dir)
-    with stop_controls(controller.settings) as token:
+    with stop_controls(controller.settings, watch_user=live) as token:
         result: TaskResult = controller.run(plan, token)
     _finish_screenshots(shots_dir, before, keep_screenshots)
     settings = controller.settings
@@ -517,7 +533,7 @@ def agent(
     settings = controller.settings
     shots_dir = settings.data_dir / "screenshots"
     before = _screenshots(shots_dir)
-    with stop_controls(settings) as token:
+    with stop_controls(settings, watch_user=live) as token:
         outcome = Agent(engine, controller, infos).run(goal.strip(), token)
     _finish_screenshots(shots_dir, before, keep_screenshots)
     TaskHistory(settings.data_dir / "history.db", settings.history_retention_days).record(
@@ -711,7 +727,7 @@ def chat(
             break
         if not text:
             continue
-        with stop_controls(controller.settings) as token:
+        with stop_controls(controller.settings, watch_user=live) as token:
             outcome = Agent(engine, controller, infos).run(text, token, history=history)
         for item in outcome.results:
             mark = "-" if item.skipped else "ok" if item.success else "x"

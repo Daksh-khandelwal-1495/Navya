@@ -22,6 +22,7 @@ class Settings:
     max_retries: int = 1
     pause_timeout_seconds: float = 300.0
     history_retention_days: int = 30
+    batch_approvals: bool = True  # one approval for several interactive/local steps
 
     def __post_init__(self) -> None:
         if self.max_steps < 1:

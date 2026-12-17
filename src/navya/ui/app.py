@@ -485,6 +485,9 @@ class NavyaApp:
             arguments = json.loads(request.target)
         except ValueError:
             arguments = {"target": request.target}
+        if isinstance(arguments, list):  # several steps approved together
+            arguments = {f"step {n}": f"{s['tool']} {s['arguments']}"
+                         for n, s in enumerate(arguments, start=1)}
         details = ttk.Frame(body, padding=(0, 12, 0, 0))
         details.pack(fill="x")
         for row, (key, value) in enumerate(dict(arguments).items()):

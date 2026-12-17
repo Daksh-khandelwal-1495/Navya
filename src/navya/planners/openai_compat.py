@@ -13,6 +13,7 @@ from navya.planners.model import Post, ToolInfo, _prompt, parse_model_plan
 
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+NVIDIA_FAST_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 NVIDIA_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)

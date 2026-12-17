@@ -25,7 +25,11 @@ from navya.history import TaskHistory
 from navya.observe import describe
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
-from navya.planners.openai_compat import NVIDIA_DEFAULT_MODEL, OpenAICompatibleModel
+from navya.planners.openai_compat import (
+    NVIDIA_DEFAULT_MODEL,
+    NVIDIA_FAST_MODEL,
+    OpenAICompatibleModel,
+)
 from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.privacy import capture_private_safe
@@ -502,7 +506,13 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
     if kind == "nvidia" or (kind == "cloud" and os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"):
         nvidia = OpenAICompatibleModel.nvidia_from_env(infos, share_results=True)
         console.print(OpenAICompatibleModel.notice, markup=False, style="bold yellow")
-        return nvidia
+        if os.environ.get("NAVYA_TWO_SPEED", "1") == "0":
+            return nvidia
+        from navya.planners.tiered import TieredModel
+
+        fast = OpenAICompatibleModel.nvidia_from_env(infos, share_results=True)
+        fast.model = os.environ.get("NAVYA_NVIDIA_FAST_MODEL") or NVIDIA_FAST_MODEL
+        return TieredModel(nvidia, fast)
     if kind == "cloud":
         model = CloudPlanner.from_env(infos, share_results=True)
         console.print(
@@ -699,7 +709,16 @@ def eval_command(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = Settings.default().data_dir / "evals" / f"{stamp}{'-' + label if label else ''}.json"
     save(reports, path, label)
+    from navya.evals.runner import summarise
+
+    summary = summarise(reports)
     console.print(f"Passed {passed}/{len(reports)}. Report: {path}", markup=False, soft_wrap=True)
+    console.print(
+        f"Time {summary['seconds']}s, of which model {summary['model_seconds']}s over "
+        f"{summary['model_calls']} calls (median {summary['median_call']}s, slowest "
+        f"{summary['slowest_call']}s).",
+        markup=False,
+    )
 
 
 @app.command()

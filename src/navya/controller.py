@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -218,6 +219,14 @@ class TaskController:
         machine.transition(TaskState.PLANNED)
         machine.transition(TaskState.RUNNING)
         results: list[ToolResult] = []
+        if self._batch_approve(plan, token) is False:
+            first = next(c for c in plan.steps if self._batchable(plan, c))
+            message = "Approval was denied or expired; nothing was run."
+            results.append(ToolResult(tool_name=first.name, success=False, message=message))
+            self._audit(plan, first.name, first.arguments, None, "denied", "not_run", message)
+            machine.transition(TaskState.AWAITING_APPROVAL)
+            machine.transition(TaskState.NEEDS_USER_INPUT)
+            return TaskResult(task_id=plan.task_id, state=machine.state, results=results)
 
         def finish(error: str | None = None) -> TaskResult:
             return TaskResult(
@@ -276,14 +285,7 @@ class TaskController:
                 machine.transition(TaskState.FAILED)
                 return finish("Tool arguments are invalid.")
 
-            unbound = next(
-                (
-                    field
-                    for field in definition.goal_bound_fields
-                    if field not in call.fixed_fields and not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
-                ),
-                None,
-            )
+            unbound = self._unbound(definition, arguments, call, plan)
             if unbound is not None:
                 return stop(
                     call,
@@ -328,18 +330,21 @@ class TaskController:
                     machine.transition(TaskState.NEEDS_USER_INPUT)
                     return finish()
                 machine.transition(TaskState.AWAITING_APPROVAL)
-                request = self.approvals.request(
-                    plan.task_id,
-                    call.name,
-                    call.arguments,
-                    f"{definition.description} (risk: {decision.risk.value})",
-                )
-                with token.takeover_suspended():
-                    approved = (
-                        self.approver(request)
-                        and self.approvals.grant(request.nonce)
-                        and self.approvals.consume(plan.task_id, call.name, call.arguments)
+                # Steps approved together earlier hold a one-time grant for exactly this call.
+                approved = self.approvals.consume(plan.task_id, call.name, call.arguments)
+                if not approved:
+                    request = self.approvals.request(
+                        plan.task_id,
+                        call.name,
+                        call.arguments,
+                        f"{definition.description} (risk: {decision.risk.value})",
                     )
+                    with token.takeover_suspended():
+                        approved = (
+                            self.approver(request)
+                            and self.approvals.grant(request.nonce)
+                            and self.approvals.consume(plan.task_id, call.name, call.arguments)
+                        )
                 if not approved:
                     return stop(
                         call,
@@ -380,6 +385,73 @@ class TaskController:
 
         machine.transition(TaskState.COMPLETED)
         return finish()
+
+    @staticmethod
+    def _unbound(definition: ToolDefinition, arguments: BaseModel, call: ToolCall,
+                 plan: TaskPlan) -> str | None:
+        return next(
+            (
+                field
+                for field in definition.goal_bound_fields
+                if field not in call.fixed_fields
+                and not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
+            ),
+            None,
+        )
+
+    def _batchable(self, plan: TaskPlan, call: ToolCall) -> bool | None:
+        """True: may join a shared approval. False: asks on its own. None: will be refused."""
+
+        try:
+            definition = self.registry.get(call.name)
+            arguments = self.registry.validate_arguments(call.name, call.arguments)
+        except (UnknownToolError, ValidationError):
+            return None
+        decision = self.policy.evaluate(definition.risk, definition.name)
+        if not decision.allowed or self._unbound(definition, arguments, call, plan):
+            return None
+        return decision.requires_approval and definition.risk in {
+            RiskLevel.INTERACTIVE, RiskLevel.LOCAL_WRITE}
+
+    def _batch_approve(self, plan: TaskPlan, token: CancellationToken) -> bool | None:
+        """Ask once for the approvable steps before the first refused one.
+
+        Returns None when there is nothing to batch, else whether the user approved.
+        Sending data outside the computer is never batched.
+        """
+
+        if self.settings.dry_run or not self.settings.batch_approvals or self.approver is None:
+            return None
+        batch: list[ToolCall] = []
+        for call in plan.steps:
+            verdict = self._batchable(plan, call)
+            if verdict is None:
+                break
+            if verdict:
+                batch.append(call)
+        if len(batch) < 2:
+            return None
+        risks = {self.registry.get(c.name).risk for c in batch}
+        risk = RiskLevel.INTERACTIVE if RiskLevel.INTERACTIVE in risks else RiskLevel.LOCAL_WRITE
+        request = ApprovalRequest(
+            task_id=plan.task_id,
+            tool_name=f"{len(batch)} steps",
+            target=json.dumps([{"tool": c.name, "arguments": c.arguments} for c in batch]),
+            operation=f"{len(batch)} steps",
+            consequence=f"Runs these {len(batch)} steps in order without asking again "
+            f"(risk: {risk.value})",
+            expires_at=time.monotonic() + self.approvals.ttl_seconds,
+            nonce="batch",
+            step_tools=tuple(c.name for c in batch),
+        )
+        with token.takeover_suspended():
+            approved = bool(self.approver(request))
+        if approved:
+            for call in batch:
+                single = self.approvals.request(plan.task_id, call.name, call.arguments,
+                                                "Approved together with other steps.")
+                self.approvals.grant(single.nonce)
+        return approved
 
     def _check_control(
         self, token: CancellationToken, machine: TaskStateMachine

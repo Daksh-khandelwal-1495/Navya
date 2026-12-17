@@ -212,3 +212,16 @@ def test_phase2_tasks_are_passable(tmp_path: Path, name: str) -> None:
 def test_this_looks_under_the_pointer_first(tmp_path: Path) -> None:
     report = run_task(by_name("any_this"), Script(turn(answer="Bold")), tmp_path)
     assert report.tools[0] == "screen.pointer_context"
+
+
+def test_reports_summarise_where_time_goes(tmp_path: Path) -> None:
+    from navya.evals.runner import TaskReport, summarise
+
+    trace = [{"user": "{}", "reply": "{}", "seconds": s} for s in (2.0, 4.0)]
+    reports = [
+        TaskReport("a", "x", True, "", "completed", "", [], 2, 10.0, trace),
+        TaskReport("b", "x", False, "r", "failed", "", [], 1, 5.0, trace[:1]),
+    ]
+    summary = summarise(reports)
+    assert summary == {"tasks": 2, "passed": 1, "seconds": 15.0, "model_seconds": 8.0,
+                       "model_calls": 3, "median_call": 2.0, "slowest_call": 4.0}

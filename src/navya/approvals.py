@@ -28,6 +28,7 @@ class ApprovalRequest:
     consequence: str
     expires_at: float
     nonce: str
+    step_tools: tuple[str, ...] = ()  # set when one approval covers several steps
 
 
 class ApprovalManager:

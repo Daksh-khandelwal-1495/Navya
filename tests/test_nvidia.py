@@ -106,8 +106,9 @@ def test_cli_chooses_nvidia_for_cloud_when_configured(monkeypatch) -> None:
     monkeypatch.setenv("NAVYA_CLOUD_ENABLED", "1")
     monkeypatch.setenv("NAVYA_CLOUD_SHARE_RESULTS", "1")
     monkeypatch.setenv("NAVYA_NVIDIA_API_KEY", "nvapi-x")
-    assert isinstance(cli.make_model("cloud", []), OpenAICompatibleModel)
-    assert isinstance(cli.make_model("nvidia", []), OpenAICompatibleModel)
+    for kind in ("cloud", "nvidia"):
+        model = cli.make_model(kind, [])
+        assert isinstance(getattr(model, "strong", model), OpenAICompatibleModel)
 
 
 def test_doctor_reports_nvidia_without_the_key(tmp_path: Path, monkeypatch) -> None:

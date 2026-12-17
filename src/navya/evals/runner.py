@@ -55,9 +55,10 @@ class TracingModel:
     def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
         started = time.monotonic()
         reply = self.model.complete(system, user, schema=schema)
-        self.trace.append(
-            {"user": user, "reply": reply, "seconds": round(time.monotonic() - started, 2)}
-        )
+        self.trace.append({
+            "user": user, "reply": reply, "seconds": round(time.monotonic() - started, 2),
+            "model": getattr(self.model, "last_model", ""),
+        })
         return reply
 
 
@@ -114,7 +115,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
 
     def approve(request: Any) -> bool:
-        env.approvals.append(request.tool_name)
+        env.approvals.extend(request.step_tools or (request.tool_name,))
         return True
 
     controller = TaskController(
@@ -184,6 +185,23 @@ def run_suite(
     return reports
 
 
+def summarise(reports: list[TaskReport]) -> dict[str, Any]:
+    """Pass count and where the time went (model calls versus everything else)."""
+
+    calls = sorted(t["seconds"] for r in reports for t in r.trace)
+    median = calls[len(calls) // 2] if len(calls) % 2 else (
+        (calls[len(calls) // 2 - 1] + calls[len(calls) // 2]) / 2 if calls else 0.0)
+    return {
+        "tasks": len(reports),
+        "passed": sum(r.passed for r in reports),
+        "seconds": round(sum(r.seconds for r in reports), 1),
+        "model_seconds": round(sum(calls), 1),
+        "model_calls": len(calls),
+        "median_call": round(median, 1),
+        "slowest_call": round(calls[-1], 1) if calls else 0.0,
+    }
+
+
 def save(reports: list[TaskReport], path: Path, label: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     passed = sum(r.passed for r in reports)
@@ -191,6 +209,7 @@ def save(reports: list[TaskReport], path: Path, label: str) -> None:
         "label": label,
         "passed": passed,
         "total": len(reports),
+        "summary": summarise(reports),
         "reports": [asdict(r) for r in reports],
     }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

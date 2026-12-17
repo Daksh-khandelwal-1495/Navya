@@ -313,3 +313,18 @@ def test_unmet_request_is_flagged_next_to_the_answer(tmp_path: Path) -> None:
     )
     assert outcome.state.value == "completed"
     assert "not done" in (outcome.error or "").lower()
+
+
+@pytest.mark.parametrize(
+    "goal, expected, absent",
+    [
+        ("Type 'hello' into the Writer window", "desktop.type_text with control_name 'Document'", "click_text"),
+        ("Click Preview in the Writer window", "desktop.click_text", "type_text"),
+    ],
+)
+def test_window_hints_match_what_was_asked(goal: str, expected: str, absent: str) -> None:
+    from navya.agent import window_hint
+
+    controls = [{"name": "Document", "control_type": "Edit"}, {"name": "Bold", "control_type": "Button"}]
+    hint = window_hint(goal, controls)
+    assert expected in hint and absent not in hint

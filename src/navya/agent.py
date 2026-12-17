@@ -169,6 +169,20 @@ def _system_prompt(tools: list[ToolInfo], max_steps: int, playbook: str = "") ->
     )
 
 
+def window_hint(goal: str, controls: list[dict[str, Any]]) -> str:
+    """A short, request-specific pointer to the right tool after reading a window."""
+
+    hints = []
+    if re.search(r"\btype\b|\bwrite\b|\benter\b", goal, re.IGNORECASE):
+        edits = [str(c["name"]) for c in controls if "edit" in str(c.get("control_type", "")).lower()]
+        if edits:
+            hints.append(f"To type, use desktop.type_text with control_name {edits[0]!r}.")
+    elif re.search(r"\bclick\b|\bpress\b|\bselect\b", goal, re.IGNORECASE):
+        hints.append("If what you must click is not in the list, use desktop.click_text with its "
+                     "visible text.")
+    return " ".join(hints)
+
+
 class _Memory:
     """Facts the harness learned from tool results, used to constrain arguments."""
 
@@ -422,18 +436,21 @@ class Agent:
                 status = "skipped (dry run, did not happen)" if item.skipped else (
                     "ok" if item.success else "failed"
                 )
-                observations.append(
-                    {
-                        "step": len(calls),
-                        "by": by,
-                        "tool": call.name,
-                        "arguments": call.arguments,
-                        "status": status,
-                        "result": (
-                            describe_data(item.data) if item.success else item.message
-                        )[:_MAX_OBSERVATION_CHARS],
-                    }
-                )
+                entry = {
+                    "step": len(calls),
+                    "by": by,
+                    "tool": call.name,
+                    "arguments": call.arguments,
+                    "status": status,
+                    "result": (
+                        describe_data(item.data) if item.success else item.message
+                    )[:_MAX_OBSERVATION_CHARS],
+                }
+                if item.success and "controls" in item.data:
+                    hint = window_hint(goal, list(item.data["controls"]))
+                    if hint:
+                        entry["hint"] = hint
+                observations.append(entry)
             return result
 
         def look(name: str, arguments: dict[str, Any]) -> None:

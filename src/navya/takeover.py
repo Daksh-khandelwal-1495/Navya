@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from ctypes import wintypes
 import threading
 import time
 from collections.abc import Callable
+from ctypes import wintypes
 
 from navya.controller import CancellationToken
 

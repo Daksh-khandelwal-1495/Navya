@@ -87,6 +87,7 @@ class DesktopBackend(Protocol):
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None: ...
     def highlight(self, rect: tuple[int, int, int, int]) -> None: ...
     def click_point(self, x: int, y: int) -> None: ...
+    def close_window(self, handle: int) -> None: ...
 
 
 def escape_keys(text: str) -> str:
@@ -201,6 +202,9 @@ class PywinautoBackend:
 
         mouse.click(coords=(x, y))
 
+    def close_window(self, handle: int) -> None:
+        self._window(handle).wrapper_object().close()
+
     def type_text(self, handle: int, control_name: str, text: str) -> None:
         target = self._control(handle, control_name)
         if target.element_info.element.CurrentIsPassword:
@@ -310,7 +314,8 @@ class DesktopService:
         for app in self.allowed_apps:
             if process not in self.app_processes.get(app, frozenset()):
                 continue
-            if process != _SHARED_HOST or window.title.casefold() == app:
+            # Store apps share one host process, so their exact title identifies them.
+            if process != _SHARED_HOST or window.title.casefold() in {app, app.replace("-", " ")}:
                 return app
         return None
 
@@ -404,6 +409,11 @@ class DesktopService:
         self.add_app(_Grant(name, "", frozenset({process}), True))
         self._grants.add(name)
         return {"granted": name, "window_title": window.title}
+
+    def close_window(self, handle: int) -> None:
+        """Close a window Navya opened (used by smoke tests)."""
+
+        self._backend.close_window(handle)
 
     def clear_grants(self) -> None:
         """End every per-task grant."""

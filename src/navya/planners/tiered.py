@@ -35,13 +35,15 @@ def needs_strong(user: str) -> bool:
 
 
 class TieredModel:
-    def __init__(self, strong: ChatModel, fast: ChatModel, hedge_after: float = 12.0) -> None:
-        self.strong, self.fast, self.hedge_after = strong, fast, hedge_after
+    def __init__(self, strong: ChatModel, fast: ChatModel, hedge_after: float = 12.0,
+                 route: bool = True) -> None:
+        # route=False: always start with the strong model; the fast one only hedges slow calls.
+        self.strong, self.fast, self.hedge_after, self.route = strong, fast, hedge_after, route
         self.last_model = ""
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="navya-model")
 
     def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
-        names = ("strong", "fast") if needs_strong(user) else ("fast", "strong")
+        names = ("strong", "fast") if not self.route or needs_strong(user) else ("fast", "strong")
         models: dict[str, ChatModel] = {"strong": self.strong, "fast": self.fast}
         running: dict[Future[str], str] = {
             self._pool.submit(models[names[0]].complete, system, user, schema): names[0]

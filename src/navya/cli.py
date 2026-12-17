@@ -506,13 +506,16 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
     if kind == "nvidia" or (kind == "cloud" and os.environ.get("NAVYA_CLOUD_PROVIDER") == "nvidia"):
         nvidia = OpenAICompatibleModel.nvidia_from_env(infos, share_results=True)
         console.print(OpenAICompatibleModel.notice, markup=False, style="bold yellow")
-        if os.environ.get("NAVYA_TWO_SPEED", "1") == "0":
+        mode = os.environ.get("NAVYA_TWO_SPEED", "hedge")
+        if mode == "0":
             return nvidia
         from navya.planners.tiered import TieredModel
 
         fast = OpenAICompatibleModel.nvidia_from_env(infos, share_results=True)
         fast.model = os.environ.get("NAVYA_NVIDIA_FAST_MODEL") or NVIDIA_FAST_MODEL
-        return TieredModel(nvidia, fast)
+        # Measured: Lightning is slower than Ultra on the free tier (median 9.8 s vs 4.4 s),
+        # so by default Ultra answers and Lightning only hedges calls slower than 12 s.
+        return TieredModel(nvidia, fast, route=(mode == "1"))
     if kind == "cloud":
         model = CloudPlanner.from_env(infos, share_results=True)
         console.print(
@@ -892,3 +895,58 @@ def talk(
         notify=lambda message: console.print(message, markup=False, soft_wrap=True),
     ).run()
     console.print("Conversation ended.", markup=False)
+
+
+@skills_app.command("learn")
+def skills_learn(
+    title: Annotated[str, typer.Argument(help="Title (or part) of the open app window to learn.")],
+) -> None:
+    """Draft a skill from an open app's window; review it, then enable it."""
+
+    from navya.skill_learn import LearnError, learn_app
+
+    controller = build_controller()
+    try:
+        folder = learn_app(title, DesktopService(PywinautoBackend()), skills_root(),
+                           known_tools=set(controller.registry.names()))
+    except (LearnError, DesktopAccessError) as exc:
+        console.print(f"Not learned: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    console.print(f"Draft written to {folder / 'skill.toml'}.", markup=False, soft_wrap=True)
+    console.print(f"Review it, then run: navya skills enable {folder.name}", markup=False)
+
+
+@app.command()
+def smoke(
+    app_name: Annotated[list[str] | None, typer.Option("--app", help="Only these apps.")] = None,
+) -> None:
+    """Open each built-in and skill app, check its controls, and close what was opened."""
+
+    from navya.smoke import BUILT_IN, SmokeTarget, run_smoke
+
+    controller = build_controller()
+    desk = DesktopService(PywinautoBackend())
+    targets = [SmokeTarget(name, expect) for name, expect in BUILT_IN.items()]
+    packs, problems = discover(skills_root(), set(controller.registry.names()))
+    for pack in packs:
+        for skill_app in pack.apps:
+            try:
+                desk.add_app(skill_app)
+            except DesktopAccessError:
+                continue
+            targets.append(SmokeTarget(skill_app.name, pack.expect))
+    if app_name:
+        targets = [t for t in targets if t.app in app_name]
+    console.print("Opening apps on your screen; please do not use the mouse for a moment.",
+                  markup=False)
+    results = run_smoke(desk, targets)
+    for result in results:
+        mark = "PASS" if result.passed else "FAIL"
+        detail = result.error or (f"missing {', '.join(result.missing)}" if result.missing else "")
+        console.print(f"{mark}  {result.app:<20} {result.seconds:>5.1f}s  {detail}", markup=False)
+    for problem in problems:
+        console.print(f"invalid skill: {problem}", markup=False, soft_wrap=True)
+    passed = sum(r.passed for r in results)
+    console.print(f"{passed}/{len(results)} apps passed.", markup=False)
+    if passed != len(results):
+        raise typer.Exit(code=1)

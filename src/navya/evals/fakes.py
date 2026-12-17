@@ -58,6 +58,7 @@ class FakeDesktop:
         self.published = False
         self.highlighted: list[tuple[int, int, int, int]] = []
         self.typed: list[tuple[int, str, str]] = []
+        self.closed: list[int] = []
         if extra_apps:
             self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
             self.add_window(800, "Google Chrome", "chrome.exe", [("Address and search bar", "Edit")])
@@ -112,6 +113,12 @@ class FakeDesktop:
         for rect in self._visible.get(500, {}).values():
             if rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]:
                 self.published = True
+
+    def close_window(self, handle: int) -> None:
+        self.closed.append(handle)
+        self._windows = [w for w in self._windows if w.handle != handle]
+        if self.front is not None and self.front.handle == handle:
+            self.front = self.shell
 
     def launch(self, executable: str) -> None:
         window = _APPS.get(executable)

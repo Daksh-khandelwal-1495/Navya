@@ -27,7 +27,8 @@ _APP_NAME = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 _RECIPE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 _PARAM = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 _EXE = re.compile(r"^[A-Za-z0-9][\w\-. ]{0,60}\.exe$")
-_AUMID = re.compile(r"^shell:AppsFolder\\[\w.\-]+![\w.\-]+$")
+# Start-menu app ids: Store apps (Package!App) and desktop programs ({folder-guid}\path\app.exe).
+_AUMID = re.compile(r"^shell:AppsFolder\\(\{[0-9A-Fa-f\-]{36}\}|[\w.\-]+)(\\[\w .\-]+)*(![\w.\-]+)?$")
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _FORBIDDEN = FORBIDDEN_PROCESSES
 _MAX_PLAYBOOK = 4_000
@@ -71,6 +72,7 @@ class SkillPack:
     recipes: tuple[Recipe, ...] = ()
     digest: str = ""
     path: Path = field(default_factory=Path)
+    expect: tuple[str, ...] = ()  # control names a smoke test expects to find
 
     def recipe_tools(self) -> list[ToolInfo]:
         """Recipes as tools the model can choose, named recipe.<skill>.<recipe>."""
@@ -106,8 +108,11 @@ def _app(raw: Any) -> SkillApp:
     if not (_EXE.match(launch) or _AUMID.match(launch)):
         raise SkillError(f"App launch {launch!r} must be a program name like app.exe or a "
                          "shell:AppsFolder app id.")
-    if launch.lower() in _FORBIDDEN:
-        raise SkillError(f"{launch} can run commands or change the system; it cannot be a skill app.")
+    parts = launch.split("\\")
+    if any(part.strip() in {".", ".."} for part in parts):
+        raise SkillError("App launch ids cannot contain '..'.")
+    if parts[-1].lower() in _FORBIDDEN or launch.lower() in _FORBIDDEN:
+        raise SkillError(f"{parts[-1]} can run commands or change the system; it cannot be a skill app.")
     processes = frozenset(p.lower() for p in _strings(raw.get("processes"), "processes", 5))
     if not processes or not all(_EXE.match(p) for p in processes):
         raise SkillError("Apps must list the program names (.exe) that own their windows.")
@@ -181,9 +186,10 @@ def load_pack(folder: Path, known_tools: set[str]) -> SkillPack:
             raise SkillError(f"Skill {name!r} lists an unknown tool: {tool!r}.")
     apps = tuple(_app(a) for a in data.get("apps", []))
     recipes = tuple(_recipe(r, known_tools) for r in data.get("recipes", []))
+    expect = tuple(_strings(data.get("expect", []), "expect", 10))
     digest = hashlib.sha256(raw_bytes + b"\0" + playbook_bytes).hexdigest()
     return SkillPack(name, _text(data, "description", 300), triggers, tuple(tools), playbook,
-                     apps, recipes, digest, folder)
+                     apps, recipes, digest, folder, expect)
 
 
 def discover(root: Path, known_tools: set[str]) -> tuple[list[SkillPack], list[str]]:

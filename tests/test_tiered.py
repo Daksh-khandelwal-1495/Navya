@@ -84,3 +84,19 @@ def test_cli_builds_a_two_speed_nvidia_brain(monkeypatch) -> None:
     assert model.fast.model == "nvidia/nemotron-3.5-lightning-30b-a3b"
     monkeypatch.setenv("NAVYA_TWO_SPEED", "0")
     assert not isinstance(cli.make_model("nvidia", []), TieredModel)
+
+
+def test_hedge_only_mode_always_starts_with_the_strong_model() -> None:
+    model = TieredModel(Fake("strong"), Fake("fast"), route=False)
+    assert json.loads(model.complete("s", request([OK])))["by"] == "strong"
+
+
+def test_cli_default_is_strong_first_with_hedging(monkeypatch) -> None:
+    from navya import cli
+
+    for name, value in {"NAVYA_CLOUD_ENABLED": "1", "NAVYA_CLOUD_SHARE_RESULTS": "1",
+                        "NAVYA_NVIDIA_API_KEY": "nvapi-x"}.items():
+        monkeypatch.setenv(name, value)
+    assert cli.make_model("nvidia", []).route is False
+    monkeypatch.setenv("NAVYA_TWO_SPEED", "1")
+    assert cli.make_model("nvidia", []).route is True

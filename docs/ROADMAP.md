@@ -53,14 +53,14 @@ checked on real apps before it is called done.
 4. **Vision fallback:** for apps without accessibility, the vision model locates the target and
    Navya highlights it on screen before an approved coordinate click.
 
-### Phase 3: Speed
+### Phase 3: Speed — items 1 and 2 done 2026-12-17 (benchmark in progress); item 3 not started
 1. **Two-speed brain:** a fast model (Nemotron Lightning) for routine steps, the large model for
    planning and recovery.
 2. **Scoped plan approval:** approve "these steps in this app" once instead of each click, for
    interactive (not external or destructive) steps.
 3. **Event-driven observation:** react to accessibility events instead of re-inspecting windows.
 
-### Phase 4: Voice-first conversation
+### Phase 4: Voice-first conversation — done 2026-12-17 (Whisper chosen: 1.8% vs 26.5% word errors)
 1. Conversation mode: listen, act, speak, listen again, with barge-in to interrupt.
 2. Spoken approvals ("yes, send it") alongside the dialog.
 3. Evaluate a stronger offline recogniser (for example Whisper-class models) against the

@@ -38,6 +38,8 @@ def describe_data(data: dict[str, Any]) -> str:
         links = "; ".join(str(link) for link in data.get("links", [])[:30])
         return (f"url: {data.get('url', '')}\ntitle: {data['title']}\nheadings: {headings}\n"
                 f"links: {links or 'none'}\ntext: {text}")
+    if "markdown" in data:
+        return str(data["markdown"])[:_LIMIT * 2]
     for key in ("content", "text", "utc", "title", "path", "clicked", "typed_into"):
         if key in data:
             return f"{key}: {str(data[key])[:_LIMIT]}"

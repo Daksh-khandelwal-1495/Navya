@@ -66,8 +66,10 @@ SKILLS: dict[str, Skill] = {
     ),
     "screen": Skill(
         "screen",
-        ("screen.read_text", "screen.foreground_window"),
-        "Use screen.read_text once, then answer from the text it returns.",
+        ("screen.read_text", "screen.foreground_window", "screen.describe"),
+        "Use screen.read_text once (local; tables come back as Markdown tables), then answer "
+        "from it. Only if that text cannot answer the question (pictures, charts, unreadable "
+        "text), use screen.describe, which sends a screenshot to the cloud and needs approval.",
     ),
     "message": Skill(
         "message",

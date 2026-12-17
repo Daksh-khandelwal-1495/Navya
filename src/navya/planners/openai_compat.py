@@ -13,6 +13,7 @@ from navya.planners.model import Post, ToolInfo, _prompt, parse_model_plan
 
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
 NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+NVIDIA_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
@@ -61,6 +62,7 @@ class OpenAICompatibleModel:
         self._api_key = api_key
         self._post = post or _post
         self.tools, self.max_steps = tools or [], max_steps
+        self.vision_model = NVIDIA_VISION_MODEL
 
     @classmethod
     def nvidia_from_env(
@@ -83,13 +85,15 @@ class OpenAICompatibleModel:
                 "The cloud agent sends tool results (file text, page text) to the model; "
                 "set NAVYA_CLOUD_SHARE_RESULTS=1 to allow that."
             )
-        return cls(
+        built = cls(
             values.get("NAVYA_NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL,
             key,
             values.get("NAVYA_NVIDIA_URL") or NVIDIA_URL,
             tools=tools,
             max_steps=max_steps,
         )
+        built.vision_model = values.get("NAVYA_NVIDIA_VISION_MODEL") or NVIDIA_VISION_MODEL
+        return built
 
     def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:
         """One chat completion, JSON mode when the model supports it."""
@@ -124,6 +128,35 @@ class OpenAICompatibleModel:
                     f"Could not get a reply from the NVIDIA model: {type(exc).__name__}"
                 ) from None
         raise PlanningError("The NVIDIA model did not return a reply.")
+
+    def describe_image(self, png: bytes, prompt: str, model: str | None = None) -> str:
+        """Send one PNG image with a prompt to a vision model; returns its text."""
+
+        import base64
+
+        import httpx
+
+        payload: dict[str, Any] = {
+            "model": model or self.vision_model,
+            "temperature": 0,
+            "max_tokens": 2_000,
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url",
+                 "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}},
+            ]}],
+        }
+        headers = {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"}
+        try:
+            reply = self._post(f"{self.base_url}/chat/completions", payload, headers)
+            text = str(reply["choices"][0]["message"].get("content") or "")
+        except httpx.HTTPStatusError as exc:
+            raise PlanningError(
+                f"The vision model returned HTTP {exc.response.status_code}."
+            ) from None
+        except Exception as exc:  # noqa: BLE001 - never echo headers or the key.
+            raise PlanningError(f"Could not reach the vision model: {type(exc).__name__}") from None
+        return _THINK.sub("", text).strip()
 
     def plan(self, goal: str) -> Any:
         """Plan once (for ``navya run --planner cloud``)."""

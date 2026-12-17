@@ -46,6 +46,7 @@ from navya.tools.screenshot import (
     register_screenshot_tool,
 )
 from navya.tools.system import register_policy_tools, register_system_tools
+from navya.tools.vision import DESCRIBE_TOOL, register_vision_tool
 from navya.tools.window import register_window_tool
 from navya.tools.workspace import (
     WorkspaceService,
@@ -118,6 +119,14 @@ def build_controller(
             ),
         )
         allowed_external = frozenset({SELF_MESSAGE_TOOL})
+    if os.environ.get("NAVYA_CLOUD_SHARE_SCREENSHOTS") == "1":
+        try:
+            vision = OpenAICompatibleModel.nvidia_from_env()
+        except PlanningError:
+            vision = None  # cloud not configured: the local OCR tool still works
+        if vision is not None:
+            register_vision_tool(registry, vision)
+            allowed_external = allowed_external | {DESCRIBE_TOOL}
     return TaskController(
         settings,
         registry,

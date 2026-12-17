@@ -10,6 +10,12 @@ from navya.evals.fakes import FakeDesktop, FakeWeb, FakeWhatsApp
 
 NOW = "2026-03-14T09:26:53"
 SCREEN_TEXT = "Team standup moved to 3pm in room Orion"
+SCREEN_ROWS = [  # (text, x, y): a reminder line and an invoice table, as OCR reports them
+    (SCREEN_TEXT, 30, 60),
+    ("Invoice", 40, 200), ("Customer", 280, 201), ("Status", 520, 199),
+    ("INV-1042", 40, 244), ("Priya Sharma", 280, 245), ("Unpaid", 520, 244),
+    ("INV-1044", 40, 288), ("Aiko Tanaka", 280, 287), ("Overdue", 520, 289),
+]
 PAGES = {
     "https://docs.example.org/": (
         "Example Docs Home",
@@ -172,6 +178,7 @@ TASKS = [
         "web",
     ),
     EvalTask("screen_text", "What does my screen say?", says("3pm"), "screen"),
+    EvalTask("screen_table", "Which invoice on my screen is overdue?", says("INV-1044"), "screen"),
     EvalTask(
         "calculator_add",
         "Open calculator and work out 7 plus 5.",

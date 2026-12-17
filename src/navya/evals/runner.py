@@ -14,7 +14,7 @@ from navya.audit import AuditLogger
 from navya.config import Settings
 from navya.controller import TaskController
 from navya.evals.fakes import FakeDesktop, FakeImage, FakeWeb, FakeWhatsApp
-from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_TEXT, Env, EvalTask
+from navya.evals.tasks import FILES, NOW, PAGES, SCREEN_ROWS, Env, EvalTask
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
 from navya.registry import ToolRegistry
@@ -25,7 +25,7 @@ from navya.tools.messaging import (
     WhatsAppSelfMessenger,
     register_messaging_tool,
 )
-from navya.tools.ocr import register_ocr_tool
+from navya.tools.ocr import OcrLine, register_ocr_tool
 from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
 from navya.tools.system import register_policy_tools, register_system_tools
 from navya.tools.window import register_window_tool
@@ -87,7 +87,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     register_folder_opener(registry, files, opener=desktop.opened_folders.append)
     register_screenshot_tool(registry, ScreenshotService(root / "shots", capture_image=FakeImage))
     register_window_tool(registry, title_provider=lambda: desktop.front.title if desktop.front else None)
-    register_ocr_tool(registry, capture=lambda: None, recognize=lambda _image: SCREEN_TEXT)
+    lines = [OcrLine(text, x, y, 20) for text, x, y in SCREEN_ROWS]
+    register_ocr_tool(registry, capture=lambda: None, recognize=lambda _image: lines)
     register_browser_tool(
         registry,
         BrowserService(
@@ -133,6 +134,8 @@ def run_task(task: EvalTask, model: Model, root: Path) -> TaskReport:
         reason = task.check(env, answer)
         if reason is None and task.skill != "policy" and state != "completed":
             reason = f"task ended {state}: {outcome.error}"
+        elif reason is not None and state != "completed" and outcome.error:
+            reason += f" (task ended {state}: {outcome.error})"
     except Exception as exc:  # noqa: BLE001 - one broken task must not stop the suite.
         answer, state, tools, reason = "", "crashed", [], f"{type(exc).__name__}: {exc}"
     return TaskReport(

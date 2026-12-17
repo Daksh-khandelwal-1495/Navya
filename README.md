@@ -48,7 +48,7 @@ navya ui
 
 Type a task, pick one from **Try**, reuse one from **Recent tasks**, or press **Speak** and check the transcript. Choose Simple, Local AI or Cloud AI, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
 
-Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.
+Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and returns Markdown: lines at the same height become table rows, so tables on screen stay tables. It and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.
 
 ## Commands
 
@@ -102,6 +102,7 @@ navya agent "..." --model cloud
 - **Summon:** press **Ctrl+Alt+N** anywhere to bring Navya forward and start listening (change with `NAVYA_HOTKEY`). Windows reports only that key combination to Navya.
 - **Voice:** **Speak** dictates a request (offline Windows recogniser); **Speak replies** reads answers aloud (offline Windows voice).
 - **Follow-ups:** the agent remembers the last five exchanges, so "now save that to time.txt" works. **New conversation** forgets them. In a terminal: `navya chat --live --speak`.
+- **Cloud vision (optional, off by default):** with `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`, the agent may use `screen.describe` when local OCR is not enough (pictures, charts). It sends one downscaled screenshot to NVIDIA's `nemotron-3.5-super-vl` model and gets the screen back as Markdown. Each screenshot needs your approval.
 - **WhatsApp, your own chat only:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared. Sending to anyone else is refused.
 
 ### Eval results

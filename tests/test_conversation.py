@@ -241,3 +241,10 @@ def test_spoken_batches_name_each_window() -> None:
     said = spoken_summary(request("batch", target, "interactive"))
     assert said == ("Navya wants to run 2 steps: click Equals in Calculator, "
                     "scroll down 3 in Shop.")
+
+
+def test_describe_step_is_shared_by_voice_and_the_dialog() -> None:
+    from navya.conversation import describe_step
+
+    assert describe_step("desktop.scroll", {"window_title": "Shop", "direction": "down",
+                                            "amount": 3}) == "scroll down 3 in Shop"

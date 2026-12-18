@@ -93,19 +93,24 @@ class Conversation:
         return transcript
 
 
-def spoken_summary(request: ApprovalRequest) -> str:
-    """A short sentence describing what needs approval, without JSON."""
+def describe_step(tool: str, arguments: dict[str, Any]) -> str:
+    """One action in plain words, e.g. "press keys Ctrl+A then Delete in Untitled - Writer"."""
 
     def say(value: Any) -> str:
         if isinstance(value, list):
             return " then ".join(str(v)[:60] for v in value[:10])
         return str(value)[:60]
 
-    def step(tool: str, arguments: dict[str, Any]) -> str:
-        verb = tool.split(".")[-1].replace("_", " ")
-        values = [say(v) for k, v in arguments.items() if k != "window_title"]
-        where = str(arguments.get("window_title") or "")[:60]
-        return " ".join([verb, *values, *(["in", where] if where else [])]).strip()
+    verb = tool.split(".")[-1].replace("_", " ")
+    values = [say(v) for k, v in arguments.items() if k != "window_title"]
+    where = str(arguments.get("window_title") or "")[:60]
+    return " ".join([verb, *values, *(["in", where] if where else [])]).strip()
+
+
+def spoken_summary(request: ApprovalRequest) -> str:
+    """A short sentence describing what needs approval, without JSON."""
+
+    step = describe_step
 
     try:
         target = json.loads(request.target)

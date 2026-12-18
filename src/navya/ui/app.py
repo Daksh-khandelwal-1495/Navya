@@ -526,7 +526,9 @@ class NavyaApp:
         except ValueError:
             arguments = {"target": request.target}
         if isinstance(arguments, list):  # several steps approved together
-            arguments = {f"step {n}": f"{s['tool']} {s['arguments']}"
+            from navya.conversation import describe_step
+
+            arguments = {f"step {n}": describe_step(s["tool"], s.get("arguments", {}))
                          for n, s in enumerate(arguments, start=1)}
         details = ttk.Frame(body, padding=(0, 12, 0, 0))
         details.pack(fill="x")

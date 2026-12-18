@@ -35,6 +35,7 @@ from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.privacy import capture_private_safe
 from navya.registry import ToolDefinition, ToolRegistry
+from navya.schedule import ScheduleStore, register_schedule_tools
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.skillpacks import SkillTrust, discover
 from navya.tools.browser import BrowserService, register_browser_tool
@@ -146,6 +147,7 @@ def build_controller(
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
     memory_store = MemoryStore(settings.data_dir / "memory.json")
     register_memory_tools(registry, memory_store)
+    register_schedule_tools(registry, ScheduleStore(settings.data_dir / "schedule.json"))
     allowed_external: frozenset[str] = frozenset()
     if self_messaging_enabled():
         register_messaging_tool(

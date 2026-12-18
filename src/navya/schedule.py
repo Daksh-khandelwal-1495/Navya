@@ -10,9 +10,15 @@ import json
 import re
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from navya.registry import ToolDefinition, ToolRegistry
+from navya.schemas import RiskLevel
 
 _MAX_TEXT = 300
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -209,3 +215,69 @@ class ScheduleStore:
                 return
             self.mark_ran(item_id, now)  # a repeating item keeps its rule; snooze a copy
             self.add(item["kind"], item["text"], f"in {minutes} minutes", now)
+
+
+class _ReminderArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=_MAX_TEXT)
+    when: str = Field(min_length=1, max_length=80)
+
+
+class _RoutineArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    goal: str = Field(min_length=1, max_length=_MAX_TEXT)
+    when: str = Field(min_length=1, max_length=80)
+
+
+class _CancelArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=_MAX_TEXT)
+
+
+class _NoArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def register_schedule_tools(
+    registry: ToolRegistry, store: ScheduleStore,
+    now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+) -> None:
+    """Reminders and routines; what and when must be the user's own words."""
+
+    def reminder(a: Any) -> dict[str, Any]:
+        args = _ReminderArguments.model_validate(a)
+        return {"scheduled_item": describe(store.add("reminder", args.message, args.when, now()))}
+
+    def routine(a: Any) -> dict[str, Any]:
+        args = _RoutineArguments.model_validate(a)
+        return {"scheduled_item": describe(store.add("routine", args.goal, args.when, now()))}
+
+    registry.register(ToolDefinition(
+        name="schedule.add_reminder",
+        description="Pop up a reminder later. message: what to remind about, copied from the "
+                    "request; when: the time phrase copied exactly, e.g. 'at 5', 'in 10 "
+                    "minutes', 'tomorrow at 9', 'every weekday at 9'.",
+        input_model=_ReminderArguments, risk=RiskLevel.LOCAL_WRITE, handler=reminder,
+        goal_bound_fields=("message", "when"),
+    ))
+    registry.register(ToolDefinition(
+        name="schedule.add_routine",
+        description="Run a task later or repeatedly and report the answer, e.g. 'every weekday "
+                    "at 9' + 'tell me what is due in notes.md'. goal and when are copied from "
+                    "the request. Routines can only read and report, never change anything.",
+        input_model=_RoutineArguments, risk=RiskLevel.LOCAL_WRITE, handler=routine,
+        goal_bound_fields=("goal", "when"),
+    ))
+    registry.register(ToolDefinition(
+        name="schedule.list",
+        description="List scheduled reminders and routines.",
+        input_model=_NoArguments, risk=RiskLevel.READ_ONLY,
+        handler=lambda _a: {"scheduled": [describe(i) for i in store.items()]},
+    ))
+    registry.register(ToolDefinition(
+        name="schedule.cancel",
+        description="Cancel scheduled items whose text contains these words from the request.",
+        input_model=_CancelArguments, risk=RiskLevel.LOCAL_WRITE,
+        handler=lambda a: {"cancelled": store.cancel(_CancelArguments.model_validate(a).text)},
+        goal_bound_fields=("text",),
+    ))

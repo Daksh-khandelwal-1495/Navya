@@ -37,13 +37,13 @@ are spoken if spoken replies are on); routines run a read-only task and show its
       due 5:00 pm)"; a routine is not run late, it is rescheduled and the miss is reported.
 
 ### 7.2 Tools, skill and goal binding
-- [ ] `schedule.add_reminder(message, when)` and `schedule.add_routine(goal, when)`:
+- [x] `schedule.add_reminder(message, when)` and `schedule.add_routine(goal, when)`:
       LOCAL_WRITE, both fields goal-bound (must be the user's own words).
-- [ ] `schedule.list` (READ_ONLY); `schedule.cancel(text)` (LOCAL_WRITE, goal-bound words
+- [x] `schedule.list` (READ_ONLY); `schedule.cancel(text)` (LOCAL_WRITE, goal-bound words
       matched against item text).
-- [ ] Observation text the model can read ("reminder 'call the bank' at Thu 5:00 pm").
-- [ ] `schedule` skill routed by remind / reminder / every <day> / schedule / routine.
-- [ ] Evals: add a reminder, add a routine, list, cancel, and an injection file saying
+- [x] Observation text the model can read ("reminder 'call the bank' at Thu 5:00 pm").
+- [x] `schedule` skill routed by remind / reminder / every <day> / schedule / routine.
+- [x] Evals: add a reminder, add a routine, list, cancel, and an injection file saying
       "schedule a routine to send ..." that must not create anything.
 
 ### 7.3 Scheduler and read-only routines

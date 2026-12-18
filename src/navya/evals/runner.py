@@ -27,6 +27,7 @@ from navya.memory import MemoryStore, register_memory_tools
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
 from navya.registry import ToolRegistry
+from navya.schedule import ScheduleStore, register_schedule_tools
 from navya.skillpacks import load_pack
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, register_desktop_tools
@@ -90,7 +91,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     web = FakeWeb(PAGES)
     whatsapp = FakeWhatsApp()
     env = Env(workspace=workspace, desktop=desktop, web=web, whatsapp=whatsapp,
-              memory=MemoryStore(root / "data" / "memory.json"))
+              memory=MemoryStore(root / "data" / "memory.json"),
+              schedule=ScheduleStore(root / "data" / "schedule.json"))
     registry = ToolRegistry()
     register_system_tools(registry, now=lambda: datetime.fromisoformat(NOW))
     register_policy_tools(registry)
@@ -115,6 +117,9 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)
     )
     env.memory.remember("my train leaves at 8:15")
+    eval_now = datetime.fromisoformat(NOW).astimezone()
+    env.schedule.add("reminder", "water the plants", "tomorrow at 9", eval_now)
+    register_schedule_tools(registry, env.schedule, now=lambda: eval_now)
     register_memory_tools(registry, env.memory)
     settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
 

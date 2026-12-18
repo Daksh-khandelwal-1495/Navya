@@ -19,6 +19,14 @@ def describe_data(data: dict[str, Any]) -> str:
 
 
 def _describe(data: dict[str, Any]) -> str:
+    if "scheduled" in data:
+        listed = [str(s) for s in data["scheduled"]]
+        return "scheduled: " + "; ".join(listed) if listed else "nothing is scheduled"
+    if "scheduled_item" in data:
+        return f"scheduled {data['scheduled_item']}"
+    if "cancelled" in data:
+        n = int(data["cancelled"])
+        return f"cancelled {n} scheduled item{'' if n == 1 else 's'}"
     if "memories" in data:
         found = [str(m) for m in data["memories"]]
         return "remembered: " + "; ".join(found) if found else "nothing remembered about that"

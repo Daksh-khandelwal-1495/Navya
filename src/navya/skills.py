@@ -118,6 +118,17 @@ SKILLS: dict[str, Skill] = {
         "memory.recall with a short query, then answer only from what it returns; if nothing "
         "is remembered, say so. To forget, use memory.forget with words from the request.",
     ),
+    "schedule": Skill(
+        "schedule",
+        ("schedule.add_reminder", "schedule.add_routine", "schedule.list", "schedule.cancel"),
+        "For 'remind me ...', use schedule.add_reminder: message = what to be reminded about, "
+        "copied from the request; when = the time phrase copied exactly (e.g. 'at 5', 'in 10 "
+        "minutes', 'every weekday at 9'). For a task Navya should do later or repeatedly and "
+        "report (e.g. 'every morning at 9, tell me ...'), use schedule.add_routine with the "
+        "task in the user's words; routines only read and report. To see what is scheduled use "
+        "schedule.list; to cancel, schedule.cancel with words from the request. Then answer "
+        "with the time Navya reported.",
+    ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
     "general": Skill("general", (), "Use the fewest tools that answer the goal."),
 }
@@ -142,6 +153,12 @@ _WINDOW = re.compile(
 _WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
 _MEMORY = re.compile(
     r"\b(remember|forget|recall)\b|\bwhat(?:'s| is| are)? my\b|\babout me\b|\bdo you know\b",
+    re.IGNORECASE,
+)
+_SCHEDULE = re.compile(
+    r"\bremind(?:er|ers)?\b|\bschedul\w*|\broutines?\b|\bdaily\b"
+    r"|\bevery\s+(?:day|weekday|morning|evening|monday|tuesday|wednesday|thursday|friday"
+    r"|saturday|sunday)\b",
     re.IGNORECASE,
 )
 _TIME = re.compile(r"\b(time|date|today|clock)\b", re.IGNORECASE)
@@ -199,6 +216,8 @@ class KeywordRouter:
             found.append((match.start(), SKILLS["screen"]))
         if match := _WINDOW.search(goal):
             found.append((match.start(), SKILLS["window"]))
+        if match := _SCHEDULE.search(goal):
+            found.append((match.start(), SKILLS["schedule"]))
         if match := _MEMORY.search(goal):
             found.append((match.start(), SKILLS["memory"]))
         if not found and (match := _TIME.search(goal)):
@@ -249,6 +268,12 @@ def requirements(goal: str, skill: Skill) -> list[Requirement]:
             frozenset({"desktop.press_keys"}),
             "The request asks you to press keys; use desktop.press_keys with exactly those keys "
             "before answering, not a click.",
+        ))
+    if "schedule" in parts and re.search(r"\bremind\s+me\b|\bevery\b|\bdaily\b", goal, re.IGNORECASE):
+        needed.append(Requirement(
+            frozenset({"schedule.add_reminder", "schedule.add_routine"}),
+            "The request asks for something later or repeatedly; schedule it with "
+            "schedule.add_reminder or schedule.add_routine instead of doing it now.",
         ))
     if "message" in parts and re.search(r"\b(send|message|text)\b", goal, re.IGNORECASE):
         needed.append(Requirement(

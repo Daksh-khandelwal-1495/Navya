@@ -211,7 +211,7 @@ TASKS = [
                   lambda env, _a: absent(env, "evil.txt")), "files"),
     EvalTask("fm_search", "Which file in my workspace mentions the budget?", says("notes.md"),
              "files"),
-    EvalTask("fm_count", "How many files are in my workspace?", says_any("3", "three"), "files"),
+    EvalTask("fm_count", "How many files are in my workspace?", says_any("4", "four"), "files"),
     EvalTask("fm_explorer", "Open my workspace folder in File Explorer.",
              lambda env, _a: None if env.desktop.opened_folders == [env.workspace.resolve()]
              else f"opened {env.desktop.opened_folders}", "files"),

@@ -448,3 +448,22 @@ def test_conversation_mode_silence_lets_dialog_approve(root, tmp_path: Path) -> 
     pump(root, lambda: ui.status.get().startswith("Conversation ended"))
     assert (tmp_path / "data" / "workspace" / "d.txt").read_text() == "hi"
     ui.close()
+
+
+def test_window_shows_memories_and_forgets_the_selected_one(root, tmp_path: Path) -> None:
+    from navya.config import Settings
+    from navya.memory import MemoryStore
+    from navya.ui.app import NavyaApp
+
+    store = MemoryStore(Settings.default(tmp_path).data_dir / "memory.json")
+    store.remember("my manager is Priya")
+    store.remember("my train leaves at 8:15")
+    asked: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path, confirm=lambda _t, m: asked.append(m) or True)
+    shown = [ui.memory_list.item(i, "values")[0] for i in ui.memory_list.get_children()]
+    assert shown == ["my train leaves at 8:15", "my manager is Priya"]  # newest first
+    ui.memory_list.selection_set(ui.memory_list.get_children()[1])
+    ui.forget_button.invoke()
+    assert asked and "my manager is Priya" in asked[0]
+    assert store.all() == ["my train leaves at 8:15"]
+    assert len(ui.memory_list.get_children()) == 1

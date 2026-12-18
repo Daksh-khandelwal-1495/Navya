@@ -17,6 +17,7 @@ from typing import Any, cast
 from navya.approvals import ApprovalRequest
 from navya.config import Settings
 from navya.history import TaskHistory
+from navya.memory import MemoryStore
 from navya.speech import speak
 from navya.ui.session import MODES, UiSession, default_mode
 from navya.voice import listen_once
@@ -150,6 +151,7 @@ class NavyaApp:
         self._history_store = TaskHistory(
             settings.data_dir / "history.db", settings.history_retention_days
         )
+        self._memory = MemoryStore(settings.data_dir / "memory.json")
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
@@ -268,12 +270,19 @@ class NavyaApp:
 
     def _build_sidebar(self, frame: ttk.Frame) -> None:
         ttk.Label(frame, text="RECENT TASKS", style="Section.TLabel").pack(anchor="w")
-        self.history = ttk.Treeview(frame, columns=("state", "goal"), show="", height=10,
+        self.history = ttk.Treeview(frame, columns=("state", "goal"), show="", height=5,
                                     selectmode="browse")
         self.history.column("state", width=int(28 * self._scale), stretch=False, anchor="center")
         self.history.column("goal", width=int(230 * self._scale))
         self.history.pack(fill="both", expand=True, pady=(6, 16))
         self.history.bind("<<TreeviewSelect>>", self._reuse_history)
+        ttk.Label(frame, text="REMEMBERED", style="Section.TLabel").pack(anchor="w")
+        self.memory_list = ttk.Treeview(frame, columns=("fact",), show="", height=3,
+                                        selectmode="browse")
+        self.memory_list.column("fact", width=int(258 * self._scale))
+        self.memory_list.pack(fill="x", pady=(6, 4))
+        self.forget_button = ttk.Button(frame, text="Forget selected", command=self._forget_selected)
+        self.forget_button.pack(anchor="e", pady=(0, 16))
         ttk.Label(frame, text="TRY", style="Section.TLabel").pack(anchor="w")
         self.example_buttons: list[ttk.Button] = []
         for label, goal in EXAMPLES:
@@ -397,10 +406,25 @@ class NavyaApp:
         self.goal.focus_set()
 
     def _refresh_history(self) -> None:
+        self._refresh_memory()  # a task may have remembered or forgotten something
         self.history.delete(*self.history.get_children())
         for row in self._history_store.recent(30):
             icon = STATE_ICON.get(row.state, "•")
             self.history.insert("", "end", values=(icon, row.goal))
+
+    def _refresh_memory(self) -> None:
+        self.memory_list.delete(*self.memory_list.get_children())
+        for fact in reversed(self._memory.all()):
+            self.memory_list.insert("", "end", values=(fact,))
+
+    def _forget_selected(self) -> None:
+        selected = self.memory_list.selection()
+        if not selected:
+            return
+        fact = str(self.memory_list.item(selected[0], "values")[0])
+        if self.confirm("Forget", f"Navya will forget: {fact}"):
+            self._memory.forget(fact)
+            self._refresh_memory()
 
     def _reuse_history(self, _event: object) -> None:
         selected = self.history.selection()

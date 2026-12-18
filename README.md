@@ -106,6 +106,7 @@ navya agent "..." --model cloud
 - **Talk to it (Phase 4):** `navya talk` (or the **Conversation** switch in the window) listens, acts, answers aloud and listens again; say "stop listening" to end. Talking over Navya interrupts it (its own voice picked up by the microphone is ignored). With `--live` or in the window's Conversation mode, approvals can be spoken (raced with the approval dialog in the window): say "yes", and for anything sent outside your computer say "send it"; anything unclear counts as no.
 - **Speech recognition:** offline Whisper (`faster-whisper`, model `base.en`, downloaded once) by default; set `NAVYA_ASR=windows` for the built-in Windows recogniser. On 40 synthesised commands `base.en` had 1.8% word errors (3.7% with noise, 0.75 s/clip) against 26.5% (105%) for Windows and 2.7% (2.7%, 1.94 s/clip) for `small.en`. The microphone is opened only for one push-to-talk utterance at a time (`navya/microphone.py`).
 - **Speed (Phase 3):** several interactive or file steps proposed together need one approval (sending outside the computer always asks separately; `batch_approvals` setting). With NVIDIA, Ultra answers and Lightning only hedges calls slower than 12 s: 38/38 tasks in 527 s versus 569 s for Ultra alone, slowest call 26 s versus 55 s (Lightning alone was slower, 1,110 s). `NAVYA_TWO_SPEED=1` routes routine turns to Lightning; `0` turns hedging off. The harness also pre-observes obvious first targets (workspace files, time, requested URLs, screen text, front/named windows), waits briefly for UIA control changes after input steps, and skips redundant confirmations.
+- **Dialogs and checked typing:** after a click Navya reports any window it opened (a Save As or confirmation dialog) and shows it to the model straight away. If a modal dialog blocks the app's accessibility interface, Navya reads it and presses its buttons by local screen text instead. Typed text is read back, so dropped or repeated characters are reported instead of claimed as done, and controls you cannot see (hover-only buttons, closed menus) are never clicked.
 - **Take back control:** during real actions, moving the mouse pauses Navya and pressing **Esc twice** stops it (Navya's own clicks and approval dialogs do not count). Turn off with `NAVYA_TAKEOVER=0`.
 - **Overlay:** while a task runs, a small bar at the top of the screen shows the current step with Pause, Resume and Stop.
 - **Privacy zones:** password managers, banking pages, private browsing and anything in `NAVYA_PRIVATE_APPS` (program names or title words, comma separated) are blacked out before any OCR, saved screenshot or cloud vision.
@@ -118,6 +119,7 @@ navya agent "..." --model cloud
 |---|---|
 | `qwen2.5:3b` (local, GTX 1650) | 50/54 over two runs of 27; fails the multi-app "do X then save it" tasks |
 | `nemotron-3-ultra-550b-a55b` (NVIDIA, free API) | 27/27, plus 5/5 on the WhatsApp and multi-app tasks |
+| Nemotron Ultra first, Lightning hedging (default, 2026-12-18) | 38/38 (705 s); new dialog task 3/3 |
 
 ## Skills (plug-ins)
 
@@ -169,6 +171,7 @@ This runs 11 fixed tasks against a simulated Calculator, web pages, screen and w
 - With `qwen2.5:3b` the agent completed Calculator arithmetic on the real app (12 × 3, 7 + 5), but app control beyond the keypad is barely tested.
 - Click and type bring the approved window to the front first, and refuse if two windows match the title.
 - Microsoft To Do exposes no usable UIA controls (requires OCR/vision fallback); Calendar has not been tested.
+- While a modal dialog blocks an app, Navya can read and click it by screen text but cannot type into it (the accessibility check for password fields is unavailable then).
 
 ## Documentation
 

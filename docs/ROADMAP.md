@@ -79,5 +79,9 @@ Measured on the 38-task eval with NVIDIA's free tier (all 38/38): Ultra alone 56
    review and enable.
 3. Real-app smoke tests alongside the simulated eval suite.
 
+**Reliability pass, 2026-12-18:** dialogs that pop up after a click are reported and read
+(by local OCR while a modal dialog blocks the app); typing is paced (Windows 11 Notepad
+garbled the default pace) and read back; hidden controls are never clicked. Eval 38/38.
+
 ### Phase 6: Continuous perception (research)
 Low-frame-rate local screen understanding and on-device vision models when hardware allows.

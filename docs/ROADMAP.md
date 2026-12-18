@@ -88,3 +88,7 @@ Apps that expose almost no accessibility controls are read by local screen text 
 runs, and text that appeared since the previous look is marked new. Next: on-device vision.
 
 Low-frame-rate local screen understanding and on-device vision models when hardware allows.
+
+### Phase 7: Reminders and routines — in progress
+### Phase 8: Teach by showing — planned
+Detailed plan: [PLAN-reminders-and-teaching.md](PLAN-reminders-and-teaching.md).

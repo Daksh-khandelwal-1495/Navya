@@ -173,6 +173,9 @@ class FakeDesktop:
             self.clicks.append(control_name)
             if handle == _NOTEPAD and control_name == "Add New Tab":
                 self._set_notepad_untitled()
+            if handle == 500 and control_name == "Save":  # Writer's Save opens a dialog
+                self.add_window(510, "Save As", "writer.exe",
+                                [("File name", "Edit"), ("Save", "Button"), ("Cancel", "Button")])
             return
         if control_name not in names or control_name.startswith("Display"):
             raise DesktopAccessError(f"No control named {control_name!r} in that window.")

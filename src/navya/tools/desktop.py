@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Annotated, Any, Protocol, cast
@@ -100,6 +100,73 @@ def escape_keys(text: str) -> str:
     return "".join(f"{{{char}}}" if char in "+^%~(){}" else char for char in text)
 
 
+# Process id -> a click's accessibility call still stuck behind a modal dialog that app opened.
+# Until it finishes, that app answers no accessibility requests, so Navya lists windows with
+# Win32 and reads/clicks that app by local screen text (OCR) instead.
+_BUSY_APPS: dict[int, Future[Any]] = {}
+
+
+class _StillBusy:
+    def __init__(self, future: Future[Any]) -> None:
+        self.future = future
+
+
+def _window_pid(handle: int) -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD()
+    ctypes.WinDLL("user32").GetWindowThreadProcessId(  # type: ignore[attr-defined,unused-ignore]
+        wintypes.HWND(handle), ctypes.byref(pid)
+    )
+    return int(pid.value)
+
+
+def _win32_windows() -> list[WindowInfo]:
+    """Visible top-level windows, without any accessibility call."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+    dwmapi = ctypes.WinDLL("dwmapi")  # type: ignore[attr-defined,unused-ignore]
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[attr-defined,unused-ignore]
+    def collect(hwnd: Any, _lparam: Any) -> bool:
+        cloaked = wintypes.DWORD()
+        dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        # Same set the accessibility tree lists (tool and untitled windows included), so
+        # before/after comparisons stay consistent when Navya switches between the two.
+        if user32.IsWindowVisible(hwnd) and not cloaked.value:
+            found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(collect, 0)
+    return [_window_info(h) for h in found]
+
+
+def _win32_rect(handle: int) -> tuple[int, int, int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    rect = wintypes.RECT()
+    ctypes.WinDLL("user32").GetWindowRect(  # type: ignore[attr-defined,unused-ignore]
+        wintypes.HWND(handle), ctypes.byref(rect)
+    )
+    return int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+
+
+def _screen_text_controls(rect: tuple[int, int, int, int]) -> list[dict[str, str]]:
+    """A window's visible text as pseudo-controls (local OCR, private windows blacked out)."""
+
+    from navya.privacy import capture_rect_private_safe
+    from navya.tools.ocr import windows_ocr_lines
+
+    lines = windows_ocr_lines(capture_rect_private_safe(rect))
+    return [{"name": line.text, "control_type": "Text (screen)"} for line in lines if line.text.strip()]
+
+
 def _window_info(handle: int) -> WindowInfo:
     import ctypes
     from ctypes import wintypes
@@ -139,6 +206,9 @@ def windows_is_admin() -> bool:
 
 _UIA_EXECUTOR: ThreadPoolExecutor | None = None
 _UIA_TIMEOUT = 20.0  # seconds; an app that stops responding must not freeze Navya
+# A click whose app is still busy after this long was delivered: usually the app is showing a
+# modal dialog, and UI Automation's "invoke" only returns once that dialog closes.
+_UIA_BUSY_AFTER = 2.0
 
 
 def _uia_executor() -> ThreadPoolExecutor:
@@ -154,7 +224,7 @@ class PywinautoBackend:
     """Real backend using subprocess (no shell) and Windows UI Automation."""
 
     @staticmethod
-    def _uia_call(fn: Callable[[], Any]) -> Any:
+    def _uia_call(fn: Callable[[], Any], busy_ok_after: float | None = None) -> Any:
         def run() -> Any:
             try:
                 return fn()
@@ -165,12 +235,14 @@ class PywinautoBackend:
         global _UIA_EXECUTOR
         future = _uia_executor().submit(run)
         try:
-            return future.result(timeout=_UIA_TIMEOUT)
+            return future.result(timeout=busy_ok_after if busy_ok_after is not None else _UIA_TIMEOUT)
         except FutureTimeout as exc:
             # Abandon the stuck thread; later calls get a fresh one instead of queueing forever.
             stuck, _UIA_EXECUTOR = _UIA_EXECUTOR, None
             if stuck is not None:
                 stuck.shutdown(wait=False, cancel_futures=True)
+            if busy_ok_after is not None:
+                return _StillBusy(future)  # delivered; the app is busy (e.g. showing a dialog)
             raise DesktopAccessError(
                 "The app stopped responding to accessibility requests; try again or restart it."
             ) from exc
@@ -182,7 +254,25 @@ class PywinautoBackend:
         else:
             subprocess.Popen([executable], shell=False)
 
+    @staticmethod
+    def _busy(handle: int) -> bool:
+        for pid, stuck in list(_BUSY_APPS.items()):
+            if stuck.done():
+                del _BUSY_APPS[pid]
+        return _window_pid(handle) in _BUSY_APPS
+
+    def _refuse_if_busy(self, handle: int) -> None:
+        if self._busy(handle):
+            raise DesktopAccessError(
+                "That app is showing a dialog and answers no accessibility requests until it "
+                "closes. Read it with desktop.read_window and press its buttons with "
+                "desktop.click_text."
+            )
+
     def windows(self) -> list[WindowInfo]:
+        if any(not stuck.done() for stuck in _BUSY_APPS.values()):
+            return _win32_windows()
+
         def run() -> list[WindowInfo]:
             from pywinauto import Desktop  # type: ignore[import-untyped]
 
@@ -199,6 +289,12 @@ class PywinautoBackend:
         return _window_info(int(handle)) if handle else None
 
     def focus(self, handle: int) -> None:
+        if self._busy(handle):
+            import ctypes
+
+            ctypes.windll.user32.SetForegroundWindow(handle)  # type: ignore[attr-defined,unused-ignore]
+            time.sleep(0.3)
+            return
         self._uia_call(lambda: self._window(handle).wrapper_object().set_focus())
         time.sleep(0.3)  # let Windows finish switching before the foreground check
 
@@ -215,6 +311,9 @@ class PywinautoBackend:
         return win.child_window(title=name, found_index=0).wrapper_object()
 
     def list_controls(self, handle: int) -> list[dict[str, str]]:
+        if self._busy(handle):
+            return _screen_text_controls(_win32_rect(handle))
+
         def run() -> list[dict[str, str]]:
             controls: list[dict[str, str]] = []
             for item in self._window(handle).wrapper_object().descendants()[:200]:
@@ -226,6 +325,8 @@ class PywinautoBackend:
         return cast(list[dict[str, str]], self._uia_call(run))
 
     def click(self, handle: int, control_name: str) -> None:
+        self._refuse_if_busy(handle)
+
         def run() -> None:
             target = self._control(handle, control_name)
             try:
@@ -235,7 +336,9 @@ class PywinautoBackend:
             except Exception:  # noqa: BLE001 - controls without the invoke pattern get a real click.
                 target.click_input()
 
-        self._uia_call(run)
+        outcome = self._uia_call(run, busy_ok_after=_UIA_BUSY_AFTER)
+        if isinstance(outcome, _StillBusy):
+            _BUSY_APPS[_window_pid(handle)] = outcome.future
 
     def pointer_element(self) -> dict[str, Any] | None:
         try:
@@ -244,6 +347,12 @@ class PywinautoBackend:
             return None
 
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
+        if self._busy(handle):
+            from types import SimpleNamespace
+
+            left, top, right, bottom = _win32_rect(handle)
+            box = SimpleNamespace(left=left, top=top, right=right, bottom=bottom)
+            return _find_text_on_screen(box, text)
         return cast(
             tuple[str, tuple[int, int, int, int]] | None,
             self._uia_call(
@@ -262,16 +371,22 @@ class PywinautoBackend:
     def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]:
         from navya.privacy import capture_rect_private_safe
 
+        if self._busy(handle):
+            bounds = _win32_rect(handle)
+            return capture_rect_private_safe(bounds), bounds
         rect = self._uia_call(lambda: self._window(handle).wrapper_object().rectangle())
         bounds = (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
         return capture_rect_private_safe(bounds), bounds
 
     def close_window(self, handle: int) -> None:
+        self._refuse_if_busy(handle)
         self._uia_call(lambda: self._window(handle).wrapper_object().close())
 
     def read_text(self, handle: int, control_name: str) -> str | None:
         """Current text of a field (UIA Value, then Text pattern); None if unreadable."""
 
+        if self._busy(handle):
+            return None
         def run() -> str | None:
             target = self._control(handle, control_name)
             readers = (lambda: target.iface_value.CurrentValue,
@@ -286,6 +401,8 @@ class PywinautoBackend:
         return cast(str | None, self._uia_call(run))
 
     def type_text(self, handle: int, control_name: str, text: str) -> None:
+        self._refuse_if_busy(handle)
+
         def run() -> None:
             target = self._control(handle, control_name)
             if target.element_info.element.CurrentIsPassword:
@@ -322,20 +439,39 @@ def _find_text_on_screen(rect: Any, text: str) -> tuple[str, tuple[int, int, int
     from navya.tools.ocr import windows_ocr_words
 
     shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
-    wanted = [w for w in re.findall(r"\w+", text.casefold()) if w]
+    match = _match_screen_words(windows_ocr_words(shot), text)
+    if match is None:
+        return None
+    label, (left, top, right, bottom) = match
+    return label, (int(rect.left + left), int(rect.top + top),
+                   int(rect.left + right), int(rect.top + bottom))
+
+
+# OCR often confuses these; folding both sides the same way keeps numbers exact ("10" != "70").
+_OCR_FOLD = str.maketrans({"0": "o", "1": "l", "|": "l"})
+
+
+def _fold(word: str) -> str:
+    return re.sub(r"\W+", "", word.casefold()).translate(_OCR_FOLD)
+
+
+def _match_screen_words(
+    lines: list[list[Any]], text: str
+) -> tuple[str, tuple[float, float, float, float]] | None:
+    """Find consecutive OCR words spelling `text`; returns label and box (window-relative)."""
+
+    wanted = [_fold(w) for w in re.findall(r"\w+", text) if w]
     if not wanted:
         return None
-    for line in windows_ocr_words(shot):
-        words = [re.sub(r"\W+", "", w.text.casefold()) for w in line]
+    for line in lines:
+        words = [_fold(w.text) for w in line]
         for start in range(len(words) - len(wanted) + 1):
             if words[start:start + len(wanted)] == wanted:
                 part = line[start:start + len(wanted)]
                 left, top = min(w.x for w in part), min(w.y for w in part)
                 right = max(w.x + w.width for w in part)
                 bottom = max(w.y + w.height for w in part)
-                label = " ".join(w.text for w in part)
-                return label, (int(rect.left + left), int(rect.top + top),
-                               int(rect.left + right), int(rect.top + bottom))
+                return " ".join(w.text for w in part), (left, top, right, bottom)
     return None
 
 
@@ -534,10 +670,11 @@ class DesktopService:
         if found is None:
             raise DesktopAccessError(f"No visible text {text!r} in that window.")
         label, rect = found
+        before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
-        return {"clicked_text": label}
+        return self._note_new_windows({"clicked_text": label}, before, handle)
 
     def find_icon(self, window_title: str, target: str, vision: Any) -> tuple[int, int, int, int]:
         """Locate an icon on a privacy-redacted window screenshot and highlight it."""
@@ -574,10 +711,11 @@ class DesktopService:
             # The box is in screen pixels; a moved or resized window would put it elsewhere.
             raise DesktopAccessError("The window moved or resized after the icon was located; "
                                      "locate it again.")
+        before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
-        return {"clicked_icon": target, "box": list(rect)}
+        return self._note_new_windows({"clicked_icon": target, "box": list(rect)}, before, handle)
 
     def open_app(self, app: str) -> dict[str, str]:
         """Launch an allowlisted application by its short name."""
@@ -660,13 +798,39 @@ class DesktopService:
             )
         return front.handle
 
-    def click(self, window_title: str, control_name: str) -> dict[str, str]:
+    def click(self, window_title: str, control_name: str) -> dict[str, Any]:
         """Click a named control in the foreground allowlisted window."""
 
         handle = self._check_target(window_title)
+        before = {w.handle: w for w in self._backend.windows()}
         self._backend.click(handle, control_name)
         self._pending_change.add(handle)
-        return {"clicked": control_name}
+        return self._note_new_windows({"clicked": control_name}, before, handle)
+
+    def _note_new_windows(
+        self, result: dict[str, Any], before: dict[int, WindowInfo], handle: int
+    ) -> dict[str, Any]:
+        """Add windows (dialogs) that appeared because of an action; private ones stay hidden.
+
+        Only the clicked app's own new windows, or one that came to the front, count: other
+        background windows come and go on their own.
+        """
+
+        target = before.get(handle)
+        process = "" if target is None else target.process.casefold()
+        deadline = self._clock() + min(0.3, self.change_wait_seconds)
+        for _ in range(4):
+            front = self._backend.foreground()
+            new = [w.title for w in self._backend.windows()
+                   if w.handle not in before and w.title.strip() and not self._private(w)
+                   and (w.process.casefold() == process
+                        or (front is not None and front.handle == w.handle))]
+            if new:
+                return {**result, "new_windows": new}
+            if self._clock() >= deadline:
+                break
+            self._sleep(0.1)
+        return result
 
     def click_sequence(self, window_title: str, control_names: list[str]) -> dict[str, Any]:
         """Click several named controls in order; stops at the first problem."""

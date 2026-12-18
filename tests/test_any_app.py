@@ -147,3 +147,72 @@ def test_unreadable_fields_are_reported_as_unverified() -> None:
     backend.readable = False
     result = service.type_text("Untitled - Writer", "Document", "hello")
     assert result["verified"] is False
+
+
+def test_a_dialog_that_pops_up_after_a_click_is_reported() -> None:
+    service, _ = desk()
+    service.grant_app("Untitled - Writer")
+    result = service.click("Untitled - Writer", "Save")
+    assert result["new_windows"] == ["Save As"]
+
+
+def test_private_windows_that_pop_up_are_not_reported() -> None:
+    from navya.tools.desktop import WindowInfo
+
+    service, backend = desk()
+    service.grant_app("Untitled - Writer")
+    real_click = backend.click
+
+    def click_opening_vault(handle: int, name: str) -> None:
+        real_click(handle, name)
+        backend._windows.append(WindowInfo(777, "Unlock - 1Password", "1Password.exe"))
+
+    backend.click = click_opening_vault  # type: ignore[method-assign]
+    result = service.click("Untitled - Writer", "Bold")
+    assert "new_windows" not in result
+
+
+def test_the_harness_shows_the_model_a_dialog_that_popped_up(tmp_path) -> None:
+    import json
+
+    from navya.agent import Agent
+    from navya.evals.runner import build
+
+    controller, infos, _ = build(tmp_path)
+
+    class Model:
+        def __init__(self) -> None:
+            self.users: list[dict] = []
+            self.replies = [
+                {"done": False, "answer": "", "steps": [{"name": "desktop.allow_app_for_task",
+                 "arguments": {"window_title": "Untitled - Writer"}, "expected_outcome": "o"}]},
+                {"done": False, "answer": "", "steps": [{"name": "desktop.click",
+                 "arguments": {"window_title": "Untitled - Writer", "control_name": "Save"},
+                 "expected_outcome": "o"}]},
+                {"done": True, "answer": "A Save As dialog opened.", "steps": []},
+            ]
+
+        def complete(self, system, user, schema=None):
+            self.users.append(json.loads(user))
+            return json.dumps(self.replies.pop(0) if len(self.replies) > 1 else self.replies[0])
+
+    model = Model()
+    Agent(model, controller, infos).run("Click Save in the Writer window")
+    seen = json.dumps(model.users[-1]["observations"])
+    assert "Save As" in seen and "File name" in seen
+
+
+def test_unrelated_background_windows_are_not_reported_as_new() -> None:
+    from navya.tools.desktop import WindowInfo
+
+    service, backend = desk()
+    service.grant_app("Untitled - Writer")
+    real_click = backend.click
+
+    def click_with_background_noise(handle: int, name: str) -> None:
+        real_click(handle, name)
+        backend._windows.append(WindowInfo(888, "wv_1001", "msedgewebview2.exe"))
+
+    backend.click = click_with_background_noise  # type: ignore[method-assign]
+    result = service.click("Untitled - Writer", "Save")
+    assert result["new_windows"] == ["Save As"]

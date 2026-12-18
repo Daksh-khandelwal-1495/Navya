@@ -611,7 +611,12 @@ class Agent:
                 and not any(self._needs_observation(c, memory) for c in new_calls)
             ):
                 return finish(turn.answer)
-            window = self._window_to_show(new_calls, result.results)
+            popped = [t for r in result.results if r.success
+                       for t in r.data.get("new_windows", [])]
+            if popped:
+                # A dialog appeared: show it (any non-private window can be read).
+                look("desktop.read_window", {"window_title": popped[0]})
+            window = "" if popped else self._window_to_show(new_calls, result.results)
             if window:
                 look("desktop.inspect_window", {"window_title": window})
         return outcome(TaskState.FAILED, error="Agent reached the turn limit without finishing.")

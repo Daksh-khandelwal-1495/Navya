@@ -252,6 +252,8 @@ def test_inspect_waits_for_ui_change_after_input() -> None:
     )
     assert service.inspect_window("Untitled - Notepad") == [{"name": "Display is 0", "control_type": "Text"}]
     service.click("Untitled - Notepad", "Text editor")
+    assert sum(sleeps) <= 0.3 + 1e-9  # the click's brief check for pop-up dialogs
+    sleeps.clear()
     controls = service.inspect_window("Untitled - Notepad")
     assert controls == [{"name": "Display is 12", "control_type": "Text"}]
     assert len(sleeps) == 2  # stopped as soon as the tree changed, well before 0.5s
@@ -287,3 +289,74 @@ def test_a_hung_accessibility_call_does_not_block_later_ones(monkeypatch) -> Non
         desktop.PywinautoBackend._uia_call(lambda: release.wait(5))
     assert desktop.PywinautoBackend._uia_call(lambda: "next call works") == "next call works"
     release.set()
+
+
+def test_a_click_that_opens_a_modal_dialog_returns_quickly(monkeypatch) -> None:
+    import threading
+    import time
+
+    from navya.tools import desktop
+
+    monkeypatch.setattr(desktop, "_UIA_BUSY_AFTER", 0.2)
+    release = threading.Event()  # stands in for the modal dialog still being open
+    backend = desktop.PywinautoBackend()
+
+    class Button:
+        def invoke(self) -> None:
+            release.wait(5)
+
+    monkeypatch.setattr(backend, "_control", lambda handle, name: Button())
+    started = time.monotonic()
+    backend.click(1, "Show dialog")  # delivered; the app is busy showing the dialog
+    assert time.monotonic() - started < 2
+    assert desktop.PywinautoBackend._uia_call(lambda: "next call works") == "next call works"
+    release.set()
+
+
+def test_while_a_dialog_blocks_the_app_navya_reads_it_by_screen_text(monkeypatch) -> None:
+    import threading
+
+    from navya.tools import desktop
+
+    monkeypatch.setattr(desktop, "_UIA_BUSY_AFTER", 0.2)
+    release = threading.Event()
+    backend = desktop.PywinautoBackend()
+
+    class Button:
+        def invoke(self) -> None:
+            release.wait(5)
+
+    monkeypatch.setattr(backend, "_control", lambda handle, name: Button())
+    monkeypatch.setattr(desktop, "_window_pid", lambda handle: 42)  # app and its dialog
+    monkeypatch.setattr(desktop, "_win32_windows", lambda: [WindowInfo(9, "Confirm", "app.exe")])
+    monkeypatch.setattr(desktop, "_win32_rect", lambda handle: (0, 0, 100, 50))
+    monkeypatch.setattr(desktop, "_screen_text_controls",
+                        lambda rect: [{"name": "Are you sure?", "control_type": "Text (screen)"}])
+    try:
+        backend.click(1, "Delete")
+        assert backend.windows() == [WindowInfo(9, "Confirm", "app.exe")]  # no accessibility call
+        assert backend.list_controls(9)[0]["name"] == "Are you sure?"
+        with pytest.raises(DesktopAccessError, match="click_text"):
+            backend.click(9, "OK")
+    finally:
+        release.set()
+    for _ in range(50):  # once the dialog closes, the app answers normally again
+        if not backend._busy(9):
+            break
+        threading.Event().wait(0.05)
+    assert not backend._busy(9)
+
+
+@pytest.mark.parametrize("seen, wanted, found", [
+    ("0K", "OK", True),            # OCR read the letter O as a zero
+    ("Save fi1e", "Save file", True),
+    ("Cancel", "OK", False),
+    ("Total 10", "10", True),
+    ("Total 70", "10", False),
+])
+def test_screen_text_matching_tolerates_common_ocr_confusions(seen: str, wanted: str, found: bool) -> None:
+    from navya.tools.desktop import _match_screen_words
+    from navya.tools.ocr import OcrWord
+
+    line = [OcrWord(text=w, x=10.0 * i, y=0.0, width=8.0, height=8.0) for i, w in enumerate(seen.split())]
+    assert (_match_screen_words([line], wanted) is not None) is found

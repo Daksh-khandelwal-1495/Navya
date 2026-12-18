@@ -12,6 +12,13 @@ _LIMIT = 1_500
 def describe_data(data: dict[str, Any]) -> str:
     """The useful part of a tool's data as one short piece of text."""
 
+    text = _describe(data)
+    if data.get("new_windows"):
+        text += "; a new window appeared: " + ", ".join(f"'{t}'" for t in data["new_windows"])
+    return text
+
+
+def _describe(data: dict[str, Any]) -> str:
     if "windows" in data:
         listed = [f"{w['title']} ({w['process']}, {w['control']})" for w in data["windows"]]
         return "open windows: " + ("; ".join(listed) or "none")

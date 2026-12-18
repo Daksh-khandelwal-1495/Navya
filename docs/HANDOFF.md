@@ -67,7 +67,7 @@ cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
 | 3 Speed | Done: timing summary, batched approvals, Ultra-first hedging (38/38 in 527 s, slowest call 26 s), harness first steps and waiting for UI changes (window tasks 8 vs 11 calls) |
 | 4 Voice | Done: `navya talk`, window Conversation with voice/dialog approval race, barge-in, Whisper `base.en` (kept over `small.en`). **Never tested with the user's real microphone** |
 | 5 Breadth | Done: `navya skills learn`, drafts for Sticky Notes, Media Player, VLC (disabled), `navya smoke` 7/7 on real apps |
-| 6 Continuous perception | Not started (research) |
+| 6 Continuous perception | Started: windows whose accessibility tree has fewer than 3 useful controls (title-bar buttons excluded) are also read by local, privacy-redacted OCR during tasks, with lines new since the last look marked `Text (screen, new)`; verified on a real custom-painted window (0.5 s). On-device vision still open (4 GB VRAM) |
 
 Other verified facts: WhatsApp self-message sent and verified for real; Clock stopwatch via
 skill recipe for real; Calculator 12×3 and 7+5 via local model for real.

@@ -209,6 +209,10 @@ _UIA_TIMEOUT = 20.0  # seconds; an app that stops responding must not freeze Nav
 # A click whose app is still busy after this long was delivered: usually the app is showing a
 # modal dialog, and UI Automation's "invoke" only returns once that dialog closes.
 _UIA_BUSY_AFTER = 2.0
+# Fewer named controls than this and Navya also reads the window's screen text.
+_SPARSE_CONTROLS = 3
+_WINDOW_CHROME = {"system", "system menu bar", "application", "minimize", "maximize", "restore",
+                  "close", "title bar", "title"}
 # Seconds between keystrokes. pywinauto's default (0.01) garbled 3 of 9 phrases in Windows 11
 # Notepad ("abc def ghi" -> "abc eef iii"); 0.02 and up typed 9 of 9 exactly.
 _TYPE_PAUSE = 0.03
@@ -392,6 +396,11 @@ class PywinautoBackend:
         self._refuse_if_busy(handle)
         self._uia_call(lambda: self._window(handle).wrapper_object().close())
 
+    def screen_text(self, handle: int) -> list[str]:
+        """The window's visible text lines (local OCR, private windows blacked out)."""
+
+        return [c["name"] for c in _screen_text_controls(_win32_rect(handle))]
+
     def read_text(self, handle: int, control_name: str) -> str | None:
         """Current text of a field (UIA Value, then Text pattern); None if unreadable."""
 
@@ -533,6 +542,7 @@ class DesktopService:
         self._grants: set[str] = set()  # apps allowed for the current task only
         self._last_controls: dict[int, list[dict[str, str]]] = {}
         self._pending_change: set[int] = set()
+        self._screen_lines: dict[int, set[str]] = {}
         # (window, target) -> (icon rect, window bounds when it was located)
         self._located_icons: dict[tuple[int, str], tuple[tuple[int, int, int, int],
                                                          tuple[int, int, int, int]]] = {}
@@ -622,6 +632,7 @@ class DesktopService:
         window = self._find(title)
         controls = self._backend.list_controls(window.handle)[:200]
         self._last_controls[window.handle] = controls
+        controls = self._with_screen_text(window, controls)
         return {"window_title": window.title, "process": window.process, "controls": controls}
 
     def pointer_context(self) -> dict[str, Any]:
@@ -774,8 +785,37 @@ class DesktopService:
                             self._sleep(0.05)
                             controls = self._backend.list_controls(window.handle)
                 self._last_controls[window.handle] = controls
-                return controls
+                return self._with_screen_text(window, controls)
         raise DesktopAccessError("No window of an allowlisted application matches that title.")
+
+    def _with_screen_text(
+        self, window: WindowInfo, controls: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
+        """Add a window's screen text when its accessibility tree says almost nothing.
+
+        Lines that were not there at the previous look are marked new, so the model notices
+        what an action changed. Local OCR only, during a task, never for private windows.
+        """
+
+        if any(c.get("control_type", "").startswith("Text (screen") for c in controls):
+            return controls  # already read by screen text (app blocked by a dialog)
+        named = [c for c in controls if c.get("name", "").strip()
+                 and c["name"].strip().casefold() not in _WINDOW_CHROME
+                 and c["name"].strip() != window.title]
+        reader = getattr(self._backend, "screen_text", None)
+        if len(named) >= _SPARSE_CONTROLS or reader is None or self._private(window):
+            return controls
+        try:
+            lines = [line for line in reader(window.handle) if line.strip()][:80]
+        except Exception:  # noqa: BLE001 - screen text is a best-effort extra
+            return controls
+        previous = self._screen_lines.get(window.handle)
+        self._screen_lines[window.handle] = set(lines)
+        return controls + [
+            {"name": line, "control_type": "Text (screen, new)"
+             if previous is not None and line not in previous else "Text (screen)"}
+            for line in lines
+        ]
 
     def _check_target(self, window_title: str) -> int:
         """Bring the one approved window forward and prove it is there before input."""

@@ -60,6 +60,8 @@ class FakeDesktop:
         self.typed: list[tuple[int, str, str]] = []
         self.closed: list[int] = []
         self.drop_every = 0  # simulate an app losing every n-th typed character
+        self.screen_lines: dict[int, list[str]] = {}  # what local OCR would read per window
+        self.screen_reads: list[int] = []
         self.readable = True
         if extra_apps:
             self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
@@ -120,6 +122,10 @@ class FakeDesktop:
         from PIL import Image
 
         return Image.new("RGB", (400, 300), "white"), (0, 0, 400, 300)
+
+    def screen_text(self, handle: int) -> list[str]:
+        self.screen_reads.append(handle)
+        return list(self.screen_lines.get(handle, []))
 
     def read_text(self, handle: int, control_name: str) -> str | None:
         if not self.readable:

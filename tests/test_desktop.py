@@ -360,3 +360,16 @@ def test_screen_text_matching_tolerates_common_ocr_confusions(seen: str, wanted:
 
     line = [OcrWord(text=w, x=10.0 * i, y=0.0, width=8.0, height=8.0) for i, w in enumerate(seen.split())]
     assert (_match_screen_words([line], wanted) is not None) is found
+
+
+def test_click_by_text_reads_the_screen_with_private_windows_blacked_out(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from navya import privacy
+    from navya.tools import desktop, ocr
+
+    captured: list[tuple[int, int, int, int]] = []
+    monkeypatch.setattr(privacy, "capture_rect_private_safe", lambda rect: captured.append(rect) or "img")
+    monkeypatch.setattr(ocr, "windows_ocr_words", lambda image: [] if image == "img" else 1 / 0)
+    desktop._find_text_on_screen(SimpleNamespace(left=1, top=2, right=30, bottom=40), "OK")
+    assert captured == [(1, 2, 30, 40)]

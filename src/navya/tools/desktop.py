@@ -434,11 +434,10 @@ def _pywinauto_pointer_element() -> dict[str, Any] | None:
 
 
 def _find_text_on_screen(rect: Any, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
-    from PIL import ImageGrab
-
+    from navya.privacy import capture_rect_private_safe
     from navya.tools.ocr import windows_ocr_words
 
-    shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
+    shot = capture_rect_private_safe((int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)))
     match = _match_screen_words(windows_ocr_words(shot), text)
     if match is None:
         return None

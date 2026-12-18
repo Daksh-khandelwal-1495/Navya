@@ -4,8 +4,8 @@ name = "sticky-notes"
 description = "Sticky Notes (generated 2026-12-17; review before enabling)."
 triggers = ["sticky notes"]
 tools = ["desktop.open_app", "desktop.inspect_window", "desktop.click", "desktop.type_text", "desktop.click_text"]
-expect = ["New note", "Menu", "Bold", "Italic", "Underline"]
-playbook = "Sticky Notes: open it with desktop.open_app (app \"sticky-notes\"); its window title contains \"Sticky Notes\". Inspect the window, then click buttons by their exact names and type into text fields with desktop.type_text. If a button has no name, use desktop.click_text with its visible text.\nButtons seen when this skill was made: New note, Menu, Bold, Italic, Underline, Strikethrough, Toggle Bullets, Add Image.\nText fields: Note Editor."
+expect = ["New note", "Settings", "Search"]
+playbook = "Sticky Notes: open it with desktop.open_app (app \"sticky-notes\"); its window title contains \"Sticky Notes\". Inspect the window, then click buttons by their exact names and type into text fields with desktop.type_text. If a button has no name, use desktop.click_text with its visible text.\nIt opens on the notes list (buttons: New note, Settings, Search). Click New note to open a note window; in a note window the buttons are Bold, Italic, Underline, Strikethrough, Toggle Bullets, Add Image and the text field is Note Editor."
 
 [[apps]]
 name = "sticky-notes"

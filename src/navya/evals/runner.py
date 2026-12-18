@@ -78,7 +78,7 @@ class TaskReport:
     trace: list[dict[str, Any]] = field(default_factory=list)
 
 
-def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
+def build(root: Path, taught_skill: bool = False) -> tuple[TaskController, list[ToolInfo], Env]:
     """A live-mode runtime wired entirely to fakes inside ``root``."""
 
     from navya.cli import tool_infos
@@ -141,15 +141,45 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     folder.mkdir(parents=True)
     (folder / "skill.toml").write_text(QUICK_NOTE_SKILL, encoding="utf-8")
     controller.skill_packs = [load_pack(folder, set(registry.names()))]
+    if taught_skill:  # its app (Writer) would otherwise be allowed in every task
+        controller.skill_packs.append(_taught_skill(root, env))
     controller.memory = env.memory  # type: ignore[attr-defined]
     return controller, tool_infos(registry), env
+
+
+def _taught_skill(root: Path, env: Env) -> Any:
+    """A skill made the way 'navya teach' makes one, from a demonstration in the fake Writer."""
+
+    from navya.teach import (
+        Clicked,
+        Event,
+        Pressed,
+        Target,
+        Typed,
+        build_steps,
+        save_taught_skill,
+    )
+
+    writer = Target("Untitled - Writer", "writer.exe", "Document", "Edit")
+    demo: list[Event] = [Typed(writer, "Status: on track"), Pressed(writer, ("Ctrl+S",)),
+            Typed(Target("Save As", "writer.exe", "File name", "Edit"), "status-51"),
+            Clicked(Target("Save As", "writer.exe", "Save", "Button"))]
+    steps, _ = build_steps(demo)
+    folder = save_taught_skill(root / "skills", "status-update", "Write a status update in Writer "
+                               "and save it under a file name", steps,
+                               {"writer.exe": ("Writer", "writer.exe")})
+    from navya.teach import TEACH_TOOLS
+
+    pack = load_pack(folder, set(TEACH_TOOLS))
+    env.desktop_service.add_app(pack.apps[0])
+    return pack
 
 
 def run_task(task: EvalTask, model: Model, root: Path) -> TaskReport:
     """Run one task in a fresh sandbox under ``root``."""
 
     root.mkdir(parents=True, exist_ok=True)
-    controller, infos, env = build(root)
+    controller, infos, env = build(root, taught_skill=task.name.startswith("skill_taught"))
     traced = TracingModel(model)
     started = time.monotonic()
     try:

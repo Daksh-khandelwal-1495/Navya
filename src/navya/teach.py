@@ -165,6 +165,27 @@ def _builtin_app(process: str) -> str | None:
     return next((name for name, procs in APP_PROCESSES.items() if process.casefold() in procs), None)
 
 
+def launches_for(
+    steps: list[DemoStep], find_app: Callable[[str], tuple[str, str] | None]
+) -> dict[str, tuple[str, str]]:
+    """(app name, launch id) for each non-built-in app, from the Start menu if it is there."""
+
+    apps: dict[str, tuple[str, str]] = {}
+    for step in steps:
+        process = step.process.casefold()
+        if process in apps or _builtin_app(process) is not None:
+            continue
+        found = find_app(stable_title(step.window_title))
+        apps[process] = found or (process.removesuffix(".exe"), process)
+    return apps
+
+
+def default_open_first(steps: list[DemoStep], open_before: Collection[str]) -> bool:
+    """Open the app first if it was not already open when recording started."""
+
+    return bool(steps) and steps[0].process.casefold() not in {p.casefold() for p in open_before}
+
+
 def _toml(value: object) -> str:
     if isinstance(value, dict):
         return "{ " + ", ".join(f"{k} = {_toml(v)}" for k, v in value.items()) + " }"
@@ -232,6 +253,12 @@ def draft_taught_skill(
                                  "arguments": {"window_title": title, "keys": list(step.keys)}})
     if len(params) > 5:
         raise TeachError("Skills take at most 5 values; keep some typed text as it is.")
+    first_window = steps[0].window_title
+    expect: list[str] = []
+    for step in steps:
+        if (step.window_title == first_window and step.control_name
+                and step.control_name not in expect and len(expect) < 5):
+            expect.append(step.control_name)
     shown = "; ".join(s.describe() for s in steps)
     values = ", ".join(params) or "no values"
     playbook = (f"{description}. Use recipe.{name}.replay ({values}), filling each value from "
@@ -243,6 +270,7 @@ def draft_taught_skill(
         f"description = {_toml(description[:200])}",
         f"triggers = {_toml([name.replace('-', ' ')])}",
         f"tools = {_toml(list(TEACH_TOOLS))}",
+        f"expect = {_toml(expect)}",
         f"playbook = {_toml(playbook)}",
         *entries,
         "",

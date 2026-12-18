@@ -65,6 +65,7 @@ navya log -n 10                    # audit events
 navya history                      # task metadata (30-day retention by default)
 navya schedule                     # reminders and routines; --remind/--routine with --when, --cancel
 navya scheduler                    # keep reminders popping up without the window
+navya teach log-hours              # show Navya a task once; it drafts a skill
 ```
 
 `--live` requires typing `LIVE`, and every consequential action still asks for a separate one-time approval bound to the exact tool and arguments. Screenshots are deleted after the task unless `--keep-screenshots` is given.
@@ -131,6 +132,7 @@ navya agent "..." --model cloud
 | Full suite with memory (default, 2026-12-18) | 44/44 (147 s; one task's expected count fixed after adding a fixture file) |
 | Full suite with automatic memory use (default, 2026-12-18) | 45/45 (379 s while the API was slow; median call 2.0 s) |
 | Full suite with reminders and routines (default, 2026-12-18) | 50/50 (212 s; median call 1.5 s) |
+| Full suite with a taught skill (default, 2026-12-18) | 51/51 (164 s; median call 1.3 s) |
 
 ## Skills (plug-ins)
 
@@ -173,6 +175,17 @@ This runs 11 fixed tasks against a simulated Calculator, web pages, screen and w
 ## Tools
 
 `system.time`, `workspace.list_files|read_text_file|create_text_file` (a single workspace folder, `.txt`/`.md` only, no overwrite or delete), `screen.capture`, `screen.foreground_window`, `browser.read_page` (read-only, URL must appear in your request), `desktop.open_app|inspect_window|click|type_text` (allowlisted apps: Notepad, Calculator; live mode and approval required; refuses elevated sessions, credential fields and unexpected foreground windows), `policy.blocked_action` (refusals).
+
+## Teach by showing
+
+Press **Teach by showing** in the window (or run `navya teach log-hours`), do the task once, then press Esc twice. Navya shows what it saw ("type '3' into 'Hours'", "press Tab", "click 'Save'"), you tick which typed text stays fixed (the rest become values you give each time), name it, and it saves a **disabled** draft in `skills/<name>/skill.toml`. Turn it on with `navya skills enable <name>`; then "log hours: 5, reviewed PRs" replays it with the new values, each step still behind the usual approvals.
+
+What is recorded, and what is not:
+- Clicks on named buttons and fields; the **final text** of fields you typed in, read once when you move on; shortcut keys such as Enter, Tab, Escape or Ctrl+S.
+- Never: individual keystrokes, password fields (not even read), the clipboard (Ctrl+C/V), Alt or Windows-key shortcuts, input sent by other software, and anything in chat or mail apps, browsers, terminals, private windows or Navya itself.
+- Recording stops after five minutes at most. Controls without a name are left out (the review says so).
+
+Verified on a throwaway WinForms app: Navya recorded "type into Hours, Tab, type into Notes, click Save", left out the PIN field without reading it, and replayed the skill with new values after one batched approval. In the eval suite the model picks a taught skill's recipe on its own (2/2 on Nemotron).
 
 ## Known limitations
 

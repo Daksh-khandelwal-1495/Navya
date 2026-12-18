@@ -104,6 +104,7 @@ def test_draft_is_a_valid_skill_whose_recipe_replays_with_new_values(tmp_path: P
     )
     data = tomllib.loads(text)
     assert data["name"] == "log-hours" and "log hours" in data["triggers"]
+    assert data["expect"] == ["New entry", "Hours", "Notes"]  # controls of the first window, for smoke
     assert data["apps"][0]["processes"] == ["timesheet.exe"] and data["apps"][0]["allow_input"]
     (tmp_path / "log-hours").mkdir()
     (tmp_path / "log-hours" / "skill.toml").write_text(text, encoding="utf-8")
@@ -209,3 +210,16 @@ def test_a_click_into_a_left_out_password_field_is_dropped_too() -> None:
     steps, skipped = build_steps([Clicked(pin), Typed(pin, ""), Clicked(sheet("Save"))])
     assert [s.control_name for s in steps] == ["Save"]
     assert "password field" in skipped[0]
+
+
+def test_launches_and_open_first_defaults() -> None:
+    from navya.teach import default_open_first, launches_for
+
+    steps, _ = build_steps(DEMO + [Typed(Target("Untitled - Notepad", "notepad.exe", "Text editor", "Document"), "x")])
+    seen: list[str] = []
+    apps = launches_for(steps, lambda title: seen.append(title) or ("Timesheet", "shell:AppsFolder\\T!App"))
+    assert apps == {"timesheet.exe": ("Timesheet", "shell:AppsFolder\\T!App")}  # notepad is built in
+    assert seen == ["Timesheet"]
+    assert launches_for(steps, lambda _t: None)["timesheet.exe"] == ("timesheet", "timesheet.exe")
+    assert default_open_first(steps, {"timesheet.exe"}) is False
+    assert default_open_first(steps, set()) is True

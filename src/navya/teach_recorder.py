@@ -265,6 +265,23 @@ class HookSession:  # pragma: no cover - needs a real desktop; exercised by the 
                 user32.UnhookWindowsHookEx(handle)
 
 
+class LiveTeachRun:  # pragma: no cover - needs a real desktop
+    """A recording in progress on the real desktop, for the window's Teach button."""
+
+    def __init__(self) -> None:
+        from navya.tools.desktop import PywinautoBackend
+
+        backend = PywinautoBackend()
+        self.open_before = {w.process.casefold() for w in backend.windows()}
+        self.recorder = Recorder(backend)
+        self.session = HookSession(self.recorder)
+        self.session.start()
+        self.error = self.session.error
+
+    def stop(self) -> None:
+        self.session.stop()
+
+
 def record_with_bar(probe: Probe) -> Recorder:  # pragma: no cover - needs a real desktop
     """Show a small 'recording' bar, record until Esc twice, Stop, or five minutes."""
 

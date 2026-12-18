@@ -538,3 +538,61 @@ def test_scheduled_tab_cancels_after_asking(root, tmp_path: Path) -> None:
     ui.cancel_schedule_button.invoke()
     assert store.items() == [] and ui.schedule_list.get_children() == ()
     ui.close()
+
+
+class _TeachRun:
+    def __init__(self) -> None:
+        from types import SimpleNamespace
+
+        from navya.teach import Clicked, Target, Typed
+
+        sheet = "Week 51 - Timesheet"
+        self.recorder = SimpleNamespace(stopped=True, events=[
+            Typed(Target(sheet, "timesheet.exe", "Hours", "Edit"), "3"),
+            Typed(Target(sheet, "timesheet.exe", "PIN", "Edit", True), ""),
+            Clicked(Target(sheet, "timesheet.exe", "Save", "Button")),
+        ])
+        self.open_before = {"timesheet.exe"}
+        self.error = ""
+
+    def stop(self) -> None:
+        pass
+
+
+def test_teach_button_records_reviews_and_saves_a_disabled_draft(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, teach_run=_TeachRun,
+                  find_app=lambda _title: ("Timesheet", "timesheet.exe"))
+    ui.teach_button.invoke()
+    pump(root, lambda: ui.teach_review is not None)
+    shown = " ".join(str(w.cget("text")) for w in ui.teach_review.winfo_children()[0].winfo_children()
+                     if isinstance(w, tkinter.Label) or w.winfo_class() == "TLabel")
+    assert "type '3' into 'Hours'" in shown and "click 'Save'" in shown
+    assert "password field" in shown          # what was left out, never what was typed
+    assert ui.teach_open_first.get() is False  # the app was already open
+    ui.teach_name.set("log-hours")
+    ui.teach_save_button.invoke()
+    text = (tmp_path / "skills" / "log-hours" / "skill.toml").read_text(encoding="utf-8")
+    assert "{hours}" in text and "timesheet.exe" in text
+    assert ui.teach_review is None
+    assert "navya skills enable log-hours" in ui.log.get("1.0", "end")
+    ui.close()
+
+
+def test_teach_review_can_keep_typed_text_and_refuses_bad_names(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, teach_run=_TeachRun,
+                  find_app=lambda _title: ("Timesheet", "timesheet.exe"))
+    ui.teach_button.invoke()
+    pump(root, lambda: ui.teach_review is not None)
+    ui.teach_keep[0].set(True)
+    ui.teach_name.set("Log Hours!")
+    ui.teach_save_button.invoke()
+    assert ui.teach_review is not None and "lowercase" in ui.teach_problem.get()
+    ui.teach_name.set("log-hours")
+    ui.teach_save_button.invoke()
+    text = (tmp_path / "skills" / "log-hours" / "skill.toml").read_text(encoding="utf-8")
+    assert 'text = "3"' in text and "{hours}" not in text
+    ui.close()

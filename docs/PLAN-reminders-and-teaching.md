@@ -1,6 +1,6 @@
 # Plan: reminders and routines, then teach by showing
 
-Status: **Phase 7 in progress** (started 2026-12-18). Phase 8 follows once Phase 7 is done.
+Status: **Phase 7 and Phase 8 done** (2026-12-18). Open items are listed at the end.
 Each step is test-first: write the failing tests, implement, run the full checks
 (`pytest`, `ruff`, `mypy`), verify on the real machine where possible, update the docs, then
 commit and push. Tick the boxes here as work lands.
@@ -99,12 +99,13 @@ Afterwards "do my timesheet entry for 3 hours" replays it with new values.
       enabling stays an explicit `navya skills enable`.
 
 ### 8.3 Review, replay and window
-- [ ] `navya teach <name>` (CLI) and a **Teach** button in the window: record, then show
+- [x] `navya teach <name>` (CLI) and a **Teach** button in the window: record, then show
       the steps in plain words for review (rename parameters, delete steps) before saving.
-- [ ] Dry-run replay preview; `navya smoke --app <name>` checks the app's controls.
-- [ ] Evals: a recorded fake demonstration turns into a skill whose recipe replays against
+- [x] Drafts list the controls they use under `expect`, so `navya smoke --app <name>` checks
+      the app still has them. (The review dialog lists the steps instead of a dry-run replay.)
+- [x] Evals: a recorded fake demonstration turns into a skill whose recipe replays against
       the fakes; password/private filtering; a demonstration in a chat app is refused.
-- [ ] Real check: teach a task on a throwaway WinForms window (type a value, press Enter,
+- [x] Real check: teach a task on a throwaway WinForms window (type a value, press Enter,
       dismiss the dialog), enable the draft, replay it with a new value.
 
 ---
@@ -117,3 +118,10 @@ Afterwards "do my timesheet entry for 3 hours" replays it with new values.
   allowlisted shortcuts, only while the recording bar is visible.
 - **Time zones:** schedule times are local wall-clock time; stored with the UTC offset at
   creation so a daylight-saving change shifts the next run, not the meaning.
+
+## Open items after Phases 7 and 8
+- `navya teach` and the window's Teach button have only been driven by scripted input on a
+  test app; nobody has yet taught a task by hand.
+- Clicks on unnamed controls are left out; an OCR-word fallback was planned but not built.
+- `navya scheduler --startup` (a Startup-folder shortcut) was not built; reminders fire only
+  while the window or `navya scheduler` is open.

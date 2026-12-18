@@ -127,6 +127,8 @@ class NavyaApp:
         hotkey: str | None = None,
         routine_runner: Callable[[str], str] | None = None,
         schedule_every_ms: int = 20_000,
+        teach_run: Callable[[], Any] | None = None,
+        find_app: Callable[[str], tuple[str, str] | None] | None = None,
     ) -> None:
         self.speaker = speaker
         self.root = root
@@ -155,6 +157,12 @@ class NavyaApp:
             self._routine_runner,
         )
         self.notices: list[Notice] = []
+        self.base_dir = base_dir
+        self._teach_run_factory = teach_run
+        self._find_app = find_app
+        self._teach: Any = None
+        self.teach_bar: tk.Toplevel | None = None
+        self.teach_review: tk.Toplevel | None = None
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
@@ -189,6 +197,149 @@ class NavyaApp:
             self._schedule_job = None
         self._schedule_lock.release()
         self.overlay.destroy()
+
+    # ----- teach by showing ---------------------------------------------
+    def teach(self) -> None:
+        """Watch the user do a task once, then review it as a draft skill."""
+
+        if self._busy or self._teach is not None:
+            return
+        if self._teach_run_factory is None:
+            from navya.teach_recorder import LiveTeachRun
+
+            self._teach_run_factory = LiveTeachRun
+        try:
+            self._teach = self._teach_run_factory()
+        except Exception as exc:  # noqa: BLE001 - shown, never fatal
+            self._write(f"Could not start watching: {exc}", "error")
+            return
+        if getattr(self._teach, "error", ""):
+            self._write(self._teach.error, "error")
+            self._teach = None
+            return
+        bar = tk.Toplevel(self.root, bg=BG)
+        bar.title("Navya - Recording")
+        bar.attributes("-topmost", True)
+        if sys.platform == "win32":
+            bar.attributes("-toolwindow", True)
+        frame = tk.Frame(bar, bg=BG, padx=14, pady=10)
+        frame.pack(fill="both")
+        tk.Label(frame, text="\u25cf", fg="#ff5c5c", bg=BG, font=(FONT, 12)).pack(side="left")
+        tk.Label(frame, text="Navya is watching. Do the task, then press Esc twice.", fg=TEXT,
+                 bg=BG, font=(FONT, 10)).pack(side="left", padx=(6, 12))
+        ttk.Button(frame, text="Stop", command=self._teach.stop).pack(side="left")
+        bar.protocol("WM_DELETE_WINDOW", self._teach.stop)
+        bar.update_idletasks()
+        bar.geometry(f"+{(bar.winfo_screenwidth() - bar.winfo_reqwidth()) // 2}+12")
+        self.teach_bar = bar
+        if self.root.winfo_viewable():
+            self.root.iconify()
+        self.status.set("Watching: do the task, then press Esc twice.")
+        self.root.after(150, self._teach_poll)
+
+    def _teach_poll(self) -> None:
+        if self._teach is None or not self.root.winfo_exists():
+            return
+        if not self._teach.recorder.stopped:
+            self.root.after(150, self._teach_poll)
+            return
+        if self.teach_bar is not None:
+            self.teach_bar.destroy()
+            self.teach_bar = None
+        if self.root.state() == "iconic":
+            self.root.deiconify()
+        self._teach_review()
+
+    def _teach_review(self) -> None:
+        from navya.privacy import is_private
+        from navya.teach import build_steps, default_open_first
+        from navya.tools.desktop import WindowInfo
+
+        run, self._teach = self._teach, None
+        steps, skipped = build_steps(
+            run.recorder.events,
+            private=lambda t: is_private(WindowInfo(0, t.window_title, t.process)))
+        skipped = [s for s in skipped if "Navya itself" not in s]
+        if not steps:
+            self._write("Nothing Navya may repeat was recorded; no skill was made.", "warning")
+            self.status.set("Ready.")
+            return
+        window = tk.Toplevel(self.root, bg=BG)
+        window.title("Navya - Review what you showed")
+        window.attributes("-topmost", True)
+        body = ttk.Frame(window, padding=22)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="NAVYA SAW", style="Section.TLabel").pack(anchor="w")
+        self.teach_keep: list[tk.BooleanVar] = []
+        for number, step in enumerate(steps, start=1):
+            ttk.Label(body, text=f"{number}. {step.describe()}",
+                      wraplength=int(460 * self._scale)).pack(anchor="w", pady=(4, 0))
+            if step.kind == "type":
+                keep = tk.BooleanVar(window, value=False)
+                self.teach_keep.append(keep)
+                ttk.Checkbutton(body, text="Keep this text (otherwise you give it each time)",
+                                variable=keep).pack(anchor="w", padx=(18, 0))
+        for note in skipped:
+            ttk.Label(body, text=f"Left out: {note}", style="Muted.TLabel",
+                      wraplength=int(460 * self._scale)).pack(anchor="w", pady=(4, 0))
+        form = ttk.Frame(body, padding=(0, 14, 0, 0))
+        form.pack(fill="x")
+        self.teach_name = tk.StringVar(window, value="")
+        self.teach_description = tk.StringVar(window, value="")
+        self.teach_open_first = tk.BooleanVar(
+            window, value=default_open_first(steps, getattr(run, "open_before", set())))
+        for row, (label, var) in enumerate((("Name (e.g. log-hours)", self.teach_name),
+                                            ("What it does", self.teach_description))):
+            ttk.Label(form, text=label, style="Muted.TLabel").grid(row=row, column=0, sticky="w",
+                                                                   padx=(0, 12), pady=3)
+            ttk.Entry(form, textvariable=var, width=36).grid(row=row, column=1, sticky="ew", pady=3)
+        ttk.Checkbutton(form, text=f"Start by opening the app ({steps[0].process})",
+                        variable=self.teach_open_first).grid(row=2, column=0, columnspan=2,
+                                                             sticky="w", pady=(6, 0))
+        self.teach_problem = tk.StringVar(window, value="")
+        tk.Label(body, textvariable=self.teach_problem, bg=BG, fg=BAD, font=(FONT, 10),
+                 wraplength=int(460 * self._scale), justify="left").pack(anchor="w", pady=(8, 0))
+        buttons = ttk.Frame(body, padding=(0, 12, 0, 0))
+        buttons.pack(fill="x")
+        self.teach_save_button = ttk.Button(buttons, text="Save draft skill", style="Accent.TButton",
+                                            command=lambda: self._teach_save(steps))
+        self.teach_save_button.pack(side="right")
+        ttk.Button(buttons, text="Discard", command=self._teach_close).pack(side="right", padx=8)
+        window.protocol("WM_DELETE_WINDOW", self._teach_close)
+        try:
+            _dark_title_bar(window)
+        except (OSError, AttributeError, tk.TclError):
+            pass
+        self.teach_review = window
+        self.status.set("Review what Navya saw, name it, then save.")
+
+    def _teach_save(self, steps: list[Any]) -> None:
+        from navya import cli
+        from navya.skill_learn import start_menu_app
+        from navya.teach import TeachError, launches_for, save_taught_skill
+
+        name = self.teach_name.get().strip()
+        typed = [n for n, s in enumerate(steps) if s.kind == "type"]
+        literal = {n for n, keep in zip(typed, self.teach_keep, strict=True) if keep.get()}
+        description = self.teach_description.get().strip() or name.replace("-", " ")
+        try:
+            if not name:
+                raise TeachError("Give the skill a name in lowercase letters, digits and dashes.")
+            apps = launches_for(steps, self._find_app or start_menu_app)
+            folder = save_taught_skill(cli.skills_root(self.base_dir), name, description, steps,
+                                       apps, literal, self.teach_open_first.get())
+        except TeachError as exc:
+            self.teach_problem.set(str(exc))
+            return
+        self._teach_close()
+        self._write(f"Draft skill '{name}' saved to {folder}. It is off until you enable it: "
+                    f"navya skills enable {name}", "info")
+
+    def _teach_close(self) -> None:
+        if self.teach_review is not None:
+            self.teach_review.destroy()
+            self.teach_review = None
+        self.status.set("Ready.")
 
     # ----- reminders and routines ---------------------------------------
     @staticmethod
@@ -395,6 +546,8 @@ class NavyaApp:
         self.new_chat_button = ttk.Button(actions, text="New conversation",
                                           command=self.session.new_conversation)
         self.new_chat_button.pack(side="left", padx=(6, 0))
+        self.teach_button = ttk.Button(actions, text="Teach by showing", command=self.teach)
+        self.teach_button.pack(side="left", padx=(6, 0))
         self.stop_button = ttk.Button(actions, text="■  Stop", command=self.session.stop,
                                       state="disabled")
         self.stop_button.pack(side="right")

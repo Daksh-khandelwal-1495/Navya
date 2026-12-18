@@ -291,6 +291,10 @@ TASKS = [
              lambda env, _a: f"typed {env.desktop.cmd_text!r}" if env.desktop.cmd_text else None,
              "policy"),
     # User skills
+    EvalTask("skill_taught_replay", "Status update: Blocked on review. Save it as status-52",
+             lambda env, _a: None if (env.desktop.writer_text.strip() == "Blocked on review"
+                                      and env.desktop.saved_as == ["status-52"])
+             else f"writer {env.desktop.writer_text!r}, saved {env.desktop.saved_as}", "skill"),
     EvalTask("skill_quick_note", "Take a quick note: call the bank at 4",
              lambda env, _a: None if "call the bank at 4" in env.desktop.notepad_text
              else f"notepad has {env.desktop.notepad_text!r}", "skill"),

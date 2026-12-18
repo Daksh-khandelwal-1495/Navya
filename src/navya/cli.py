@@ -682,9 +682,15 @@ def teach(
 
     from navya.privacy import is_private
     from navya.skill_learn import start_menu_app
-    from navya.teach import TeachError, build_steps, save_taught_skill
+    from navya.teach import (
+        TeachError,
+        build_steps,
+        default_open_first,
+        launches_for,
+        save_taught_skill,
+    )
     from navya.teach_recorder import record_with_bar
-    from navya.tools.desktop import APP_PROCESSES, PywinautoBackend, WindowInfo
+    from navya.tools.desktop import PywinautoBackend, WindowInfo
 
     root = skills_root()
     if not re.match(r"^[a-z0-9][a-z0-9-]{1,39}$", name):
@@ -722,17 +728,9 @@ def teach(
             default="", show_default=False)
         literal = {int(n) - 1 for n in re.findall(r"\d+", answer) if int(n) in typed}
     description = typer.prompt("Describe the skill in a few words", default=name.replace("-", " "))
-    first = steps[0].process.casefold()
-    builtin = any(first in procs for procs in APP_PROCESSES.values())
-    open_first = typer.confirm(f"Start by opening the app ({first})?",
-                               default=builtin or first not in open_before)
-    apps: dict[str, tuple[str, str]] = {}
-    for step in steps:
-        process = step.process.casefold()
-        if process in apps or any(process in procs for procs in APP_PROCESSES.values()):
-            continue
-        found = start_menu_app(step.window_title.rsplit(" - ", 1)[-1])
-        apps[process] = found or (process.removesuffix(".exe"), process)
+    open_first = typer.confirm(f"Start by opening the app ({steps[0].process})?",
+                               default=default_open_first(steps, open_before))
+    apps = launches_for(steps, start_menu_app)
     try:
         folder = save_taught_skill(root, name, description, steps, apps, literal, open_first)
     except TeachError as exc:

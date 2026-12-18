@@ -89,6 +89,11 @@ runs, and text that appeared since the previous look is marked new. Next: on-dev
 
 Low-frame-rate local screen understanding and on-device vision models when hardware allows.
 
-### Phase 7: Reminders and routines — in progress
-### Phase 8: Teach by showing — planned
+### Phase 7: Reminders and routines — done 2026-12-18
+Reminders pop up and can be snoozed; routines run read-only on a schedule (full eval 50/50).
+
+### Phase 8: Teach by showing — done 2026-12-18
+`navya teach NAME` or the window's **Teach by showing** button records a task once and writes
+a disabled draft skill; verified live on a throwaway app and replayed with new values.
+
 Detailed plan: [PLAN-reminders-and-teaching.md](PLAN-reminders-and-teaching.md).

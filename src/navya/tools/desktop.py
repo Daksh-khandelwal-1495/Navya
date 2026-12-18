@@ -208,7 +208,11 @@ class PywinautoBackend:
         return Desktop(backend="uia").window(handle=handle)
 
     def _control(self, handle: int, name: str) -> Any:
-        return self._window(handle).child_window(title=name, found_index=0).wrapper_object()
+        win = self._window(handle)
+        matches = [d for d in win.wrapper_object().descendants() if d.element_info.name == name]
+        if matches:
+            return next((d for d in matches if d.element_info.visible), matches[0])
+        return win.child_window(title=name, found_index=0).wrapper_object()
 
     def list_controls(self, handle: int) -> list[dict[str, str]]:
         def run() -> list[dict[str, str]]:

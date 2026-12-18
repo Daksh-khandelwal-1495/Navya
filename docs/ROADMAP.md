@@ -44,29 +44,34 @@ checked on real apps before it is called done.
    app you list are blacked out before any OCR, screenshot or cloud vision. (Beyond Skydive,
    which has no blackout zones.)
 
-### Phase 2: Any app, safely — items 1 to 3 done 2026-12-17; item 4 uses local OCR text, vision for icons still to do
+### Phase 2: Any app, safely — done 2026-12-17
 1. **"This / that":** an observation of the control under the mouse pointer and the focused
    window, so "click that", "summarise this" work.
 2. **Read any app:** accessibility snapshot of whichever window is in front, read-only.
 3. **Control any app for one task:** a single approval grants control of one named app for one
    task (never shells or system tools), instead of needing a skill first.
-4. **Vision fallback:** for apps without accessibility, the vision model locates the target and
-   Navya highlights it on screen before an approved coordinate click.
+4. **Vision fallback:** `desktop.click_text` handles visible text via local OCR; for icons
+   without text, `desktop.find_icon` (opt-in `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`, external
+   approval, privacy-redacted window screenshot) locates and highlights the box before
+   `desktop.click_icon` clicks after interactive approval.
 
-### Phase 3: Speed — items 1 and 2 done 2026-12-17; item 3 not started
+### Phase 3: Speed — done 2026-12-17
 
 Measured on the 38-task eval with NVIDIA's free tier (all 38/38): Ultra alone 569 s (slowest call 54.6 s); Lightning alone 1,110 s (it is slower per call); Ultra first with Lightning hedging calls over 12 s (the default) 527 s, slowest call 26.0 s.
 1. **Two-speed brain:** a fast model (Nemotron Lightning) for routine steps, the large model for
    planning and recovery.
 2. **Scoped plan approval:** approve "these steps in this app" once instead of each click, for
    interactive (not external or destructive) steps.
-3. **Event-driven observation:** react to accessibility events instead of re-inspecting windows.
+3. **Event-driven observation:** pre-observe obvious first targets (files, time, URLs, screen
+   text, front/named windows), wait for UIA control changes after input steps before
+   re-inspecting, skip duplicate inspections, and honour same-turn completion for terminal steps.
 
-### Phase 4: Voice-first conversation — done 2026-12-17 (Whisper chosen: 1.8% vs 26.5% word errors)
+### Phase 4: Voice-first conversation — done 2026-12-17 (Whisper `base.en` kept: 1.8% vs 2.7% clean / 0.75 s vs 1.94 s clip for `small.en`, and 26.5% for Windows)
 1. Conversation mode: listen, act, speak, listen again, with barge-in to interrupt.
-2. Spoken approvals ("yes, send it") alongside the dialog.
+2. Spoken approvals ("yes, send it") alongside the dialog, raced in the desktop window's
+   Conversation mode (first answer wins, unclear = no).
 3. Evaluate a stronger offline recogniser (for example Whisper-class models) against the
-   Windows recogniser.
+   Windows recogniser (`base.en` chosen over Windows and `small.en`).
 
 ### Phase 5: Breadth and reliability — done 2026-12-17 (To Do exposes no controls; Calendar not tried)
 1. Skills for installed apps: Sticky Notes, Microsoft To Do, Media Player, Calendar, VLC.

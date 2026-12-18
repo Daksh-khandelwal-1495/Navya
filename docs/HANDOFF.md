@@ -84,39 +84,20 @@ possible, update docs, commit and push.
 2. If hedging does not reduce total or tail time, consider lowering `hedge_after` (12 s) or
    reverting the default to `NAVYA_TWO_SPEED=0`. Record the decision in README and ROADMAP.
 
-### 5.2 Phase 3 item 3: event-driven observation (medium)
-- PARTLY DONE: the harness now does obvious first steps itself (clock, URLs in the request, screen text). On 9 affected tasks Nemotron calls fell from 22 to 12; time 92 s before vs 101 s and 85 s in two runs after (free-tier noise). Still to do: wait for UI changes after input steps.
-- Goal: fewer model calls and less waiting after actions. Model time is 99.8% of task time, so
-  the lever is fewer turns, not faster tools.
-- Ideas: after an input step, wait for the UI Automation tree (or OCR) to change before the
-  harness auto-inspect, instead of inspecting immediately; let the model finish a task in the
-  same turn when the harness observation already answers it (measure turns per task).
-- Measure with `navya eval` (`model_calls`, `seconds`).
+### 5.2 Phase 3 item 3: event-driven observation — DONE
+- Pre-observes clock, requested URLs, screen text, and front/named windows; waits for UIA control changes after input steps (`change_wait_seconds`); skips duplicate `desktop.inspect_window`; honours same-turn `done` for terminal side-effect steps. Measured on Nemotron (`window` skill: 8 vs 11 model calls, 88.9 s vs 118.3 s; 6/6 on affected `phase3-event-obs` tasks).
 
-### 5.3 Phase 2 item 4: vision grounding for icons (medium)
-- `desktop.click_text` covers visible text. Icons without text need the vision model to
-  return a box: ask Nemotron 3.5 Super VL (`describe_image`) for the target's bounding box on
-  a privacy-redacted window screenshot, highlight it (`_highlight_rect`), require approval,
-  then click. Gate behind `NAVYA_CLOUD_SHARE_SCREENSHOTS=1` and the external approval (it
-  sends a screenshot). Add fake-based tests and a synthetic-image real test (never the user's
-  real screen in tests).
+### 5.3 Phase 2 item 4: vision grounding for icons — DONE
+- Added `desktop.find_icon` (`EXTERNAL_SIDE_EFFECT`, gated behind `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`) + `desktop.click_icon` (`INTERACTIVE`), using privacy-redacted window screenshots (`capture_rect_private_safe`), normalized `[x1, y1, x2, y2]` box parsing via `describe_image`, `_highlight_rect`, and verified box clicks. Verified with fake tests and a live synthetic-image Nemotron 3.5 Super VL test (`9 passed`).
 
-### 5.4 Voice follow-ups (small to medium)
-- Ask the user to try `navya talk` and the window's Conversation switch with their real
-  microphone; tune `microphone.py` thresholds (fixed floor 0.015 RMS) from that.
-- The window's Conversation mode uses dialog approvals only; add spoken approvals there
-  (race the dialog and the voice answer; first answer wins, unclear = no).
-- Consider `small.en` Whisper vs `base.en` with `navya.evals.asr.compare` (keep CPU time per
-  clip under ~1 s).
+### 5.4 Voice follow-ups (remaining: real microphone test)
+- **Still open:** Ask the user to try `navya talk` and the window's Conversation switch with their real microphone; tune `microphone.py` thresholds (fixed floor 0.015 RMS) from that.
+- **DONE:** Window Conversation mode now races the approval dialog and `voice_approval_verdict` (first answer wins, unclear = no, silence lets dialog stay open; fixed short `"yes"` echo filter in `conversation.py`).
+- **DONE:** Compared `small.en` vs `base.en` via `navya.evals.asr.compare` on 40 synthesised commands (`base.en`: 1.8% clean / 3.7% noisy, 0.75 s/clip vs `small.en`: 2.7% / 2.7%, 1.94 s/clip); kept `base.en`.
 
-### 5.5 Reliability items (small)
-- DONE: window tests now share one Tk interpreter (were: UI tests that create their own `tkinter.Tk()` (in `tests/test_phase1.py` and
-  `tests/test_conversation.py`) occasionally skip when Tk fails to read its own files; move
-  them to the shared interpreter fixture in `tests/test_ui.py` or run them in a fresh process
-  like the theme tests.
-- `quick-note` recipe types only into an `Untitled - Notepad` window; Windows 11 Notepad
-  restores previous tabs, so the recipe often refuses. Consider opening a new tab first
-  (Ctrl+N via a named control) and verifying the title.
+### 5.5 Reliability items (remaining: Anthropic key, To Do / Calendar)
+- **DONE:** Window tests share one Tk interpreter (`6643858`); `PywinautoBackend` UIA COM calls run on one persistent STA thread (`69fc21c`) and resolve controls via `descendants()` fallback.
+- **DONE:** `quick-note` recipe clicks `Add New Tab` on Windows 11 Notepad before checking `Untitled - Notepad` and typing (verified on real Windows 11 Notepad; note: `pywinauto` `type_keys` can still occasionally drop/repeat characters in Windows 11 Notepad).
 - Anthropic cloud adapter has never run against the real service (no key).
 - Microsoft To Do exposes no controls (needs click-by-text or vision); Calendar not tried.
 

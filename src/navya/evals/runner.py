@@ -112,6 +112,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
         ),
     )
     desktop_service = DesktopService(desktop, is_admin=lambda: False, wait_seconds=0)
+    env.desktop_service = desktop_service
     register_desktop_tools(registry, desktop_service)
     register_messaging_tool(
         registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)

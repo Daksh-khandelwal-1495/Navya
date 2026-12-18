@@ -50,7 +50,7 @@ class SkillApp:
 @dataclass(frozen=True, slots=True)
 class RecipeStep:
     tool: str
-    arguments: dict[str, str]
+    arguments: dict[str, str | list[str]]  # lists (e.g. keys) are fixed, never filled in
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +124,14 @@ def _app(raw: Any) -> SkillApp:
     return SkillApp(name, launch, processes, allow_input)
 
 
+def _fixed_list(value: Any) -> bool:
+    """A short list of text with no {placeholders}, like the keys of desktop.press_keys."""
+
+    return (isinstance(value, list) and 1 <= len(value) <= 10
+            and all(isinstance(v, str) and 0 < len(v) <= 40 and not _PLACEHOLDER.search(v)
+                    for v in value))
+
+
 def _recipe(raw: Any, known_tools: set[str]) -> Recipe:
     if not isinstance(raw, dict):
         raise SkillError("Each [[recipes]] entry must be a table.")
@@ -145,10 +153,13 @@ def _recipe(raw: Any, known_tools: set[str]) -> Recipe:
             raise SkillError("Skills cannot use policy tools.")
         arguments = item.get("arguments", {})
         if not isinstance(arguments, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) for k, v in arguments.items()
+            isinstance(k, str) and (isinstance(v, str) or _fixed_list(v))
+            for k, v in arguments.items()
         ):
-            raise SkillError(f"Recipe {name!r} step arguments must be text.")
+            raise SkillError(f"Recipe {name!r} step arguments must be text or fixed lists of text.")
         for value in arguments.values():
+            if isinstance(value, list):
+                continue
             for used in _PLACEHOLDER.findall(value):
                 if used not in params:
                     raise SkillError(f"Recipe {name!r} uses an undeclared parameter {{{used}}}.")
@@ -221,10 +232,12 @@ def expand(pack: SkillPack, recipe_name: str, arguments: dict[str, Any]) -> list
     return [
         ToolCall(
             name=step.tool,
-            arguments={k: _PLACEHOLDER.sub(lambda m: values[m.group(1)], v)
+            arguments={k: list(v) if isinstance(v, list)
+                       else _PLACEHOLDER.sub(lambda m: values[m.group(1)], v)
                        for k, v in step.arguments.items()},
             expected_outcome=f"Step of recipe {pack.name}.{recipe.name}.",
-            fixed_fields=tuple(k for k, v in step.arguments.items() if not _PLACEHOLDER.search(v)),
+            fixed_fields=tuple(k for k, v in step.arguments.items()
+                               if isinstance(v, list) or not _PLACEHOLDER.search(v)),
         )
         for step in recipe.steps
     ]

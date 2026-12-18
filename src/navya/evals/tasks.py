@@ -6,6 +6,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from navya.evals.fakes import FakeDesktop, FakeWeb, FakeWhatsApp
 from navya.memory import MemoryStore
@@ -67,6 +68,7 @@ class Env:
     memory: MemoryStore = field(
         default_factory=lambda: MemoryStore(Path(tempfile.mkdtemp()) / "memory.json")
     )
+    desktop_service: Any = None  # the DesktopService over ``desktop``, for adding skill apps
 
 
 Check = Callable[[Env, str], str | None]  # returns a failure reason, or None if passed

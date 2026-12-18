@@ -130,6 +130,7 @@ navya agent "..." --model cloud
 | Full suite with keys, dialogs and screen text (default, 2026-12-18) | 41/41 in 140 s (median call 1.5 s, slowest 7 s) |
 | Full suite with memory (default, 2026-12-18) | 44/44 (147 s; one task's expected count fixed after adding a fixture file) |
 | Full suite with automatic memory use (default, 2026-12-18) | 45/45 (379 s while the API was slow; median call 2.0 s) |
+| Full suite with reminders and routines (default, 2026-12-18) | 50/50 (212 s; median call 1.5 s) |
 
 ## Skills (plug-ins)
 

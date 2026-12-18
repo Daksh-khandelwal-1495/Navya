@@ -60,7 +60,7 @@ are spoken if spoken replies are on); routines run a read-only task and show its
 ### 7.4 Window, evals and real check
 - [x] Window sidebar "Scheduled" list with Cancel; the window ticks the scheduler every
       20 s while open; routine answers appear in the log and history.
-- [ ] Full eval on Nemotron and the local model.
+- [x] Full eval on Nemotron: 50/50 (212 s). Local model: see below.
 - [x] Real check: a reminder one minute ahead pops up on screen (screenshot), Snooze works,
       a routine "every day at <now+1 min>, what files are in my workspace" runs read-only.
       Done 2026-12-18: `navya scheduler` showed the reminder 6 s after it was due, Snooze moved
@@ -85,13 +85,13 @@ Afterwards "do my timesheet entry for 3 hours" replays it with new values.
       chat/mail apps and Navya itself are skipped entirely (recorded as "skipped").
 - [ ] Allowlisted keys and shortcuts (the `desktop.press_keys` list) are recorded; any
       other shortcut is dropped.
-- [ ] Testable core: the recorder consumes an event stream, so tests feed fake events.
+- [x] Testable core: the recorder consumes an event stream, so tests feed fake events.
 
 ### 8.2 From demonstration to draft skill
-- [ ] Merge noise: repeated clicks, focus hops, empty typing; collapse into steps.
+- [x] Merge noise: repeated clicks, focus hops, empty typing; collapse into steps.
 - [ ] Launch step from the recorded process (Start menu app id or exe path) when the app
       was opened during the demonstration.
-- [ ] Parameters: each typed value becomes a `{parameter}`; the user names them in review
+- [x] Parameters: each typed value becomes a `{parameter}`; the user names them in review
       (default `text`, `text2`, ...). Literal values the user keeps stay literal.
 - [ ] Write `skills/<name>/skill.toml` as a **disabled draft** with triggers, playbook,
       `[[apps]]` and one recipe; reuse `skill_learn` helpers and the SHA-256 trust pin so

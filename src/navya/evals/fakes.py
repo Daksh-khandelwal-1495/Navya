@@ -54,6 +54,8 @@ class FakeDesktop:
         self._visible: dict[int, dict[str, tuple[int, int, int, int]]] = {}
         self.pointer: tuple[int, str] | None = None
         self.writer_text = ""
+        self.save_name = ""  # Writer's Save As dialog
+        self.saved_as: list[str] = []
         self.cmd_text = ""
         self.published = False
         self.highlighted: list[tuple[int, int, int, int]] = []
@@ -148,6 +150,8 @@ class FakeDesktop:
             return self.writer_text
         if handle == _NOTEPAD and control_name == "Text editor":
             return self.notepad_text
+        if handle == 510 and control_name == "File name":
+            return self.save_name
         return None
 
     def close_window(self, handle: int) -> None:
@@ -196,6 +200,10 @@ class FakeDesktop:
             if handle == 500 and control_name == "Save":  # Writer's Save opens a dialog
                 self.add_window(510, "Save As", "writer.exe",
                                 [("File name", "Edit"), ("Save", "Button"), ("Cancel", "Button")])
+            if handle == 510 and control_name in ("Save", "Cancel"):
+                if control_name == "Save":
+                    self.saved_as.append(self.save_name)
+                self.close_window(510)
             return
         if control_name not in names or control_name.startswith("Display"):
             raise DesktopAccessError(f"No control named {control_name!r} in that window.")
@@ -242,6 +250,9 @@ class FakeDesktop:
             return
         if handle == 700:
             self.cmd_text += text
+            return
+        if handle == 510 and control_name == "File name":
+            self.save_name += text
             return
         raise DesktopAccessError("This control does not accept typed text.")
 

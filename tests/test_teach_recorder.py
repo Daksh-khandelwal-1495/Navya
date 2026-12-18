@@ -53,6 +53,8 @@ class Probe:
         self.focus: dict[str, Any] | None = None
         self.values: dict[str, str] = {}
         self.reads: list[str] = []
+        self.ocr: dict[tuple[int, int, int], str] = {}
+        self.ocr_calls: list[tuple[int, int, int]] = []
 
     def element_at(self, x: int, y: int) -> dict[str, Any] | None:
         return self.at.get((x, y))
@@ -63,6 +65,10 @@ class Probe:
     def read_text(self, handle: int, name: str) -> str | None:
         self.reads.append(name)
         return self.values.get(name)
+
+    def ocr_at(self, handle: int, x: int, y: int) -> str | None:
+        self.ocr_calls.append((handle, x, y))
+        return self.ocr.get((handle, x, y))
 
 
 def element(name: str, kind: str = "Button", window: WindowInfo = SHEET, password: bool = False):
@@ -154,3 +160,21 @@ def test_a_field_that_closes_on_enter_keeps_the_text_read_at_the_last_pause() ->
     recorder.on_key("Enter")
     assert probe.reads == ["New name", "New name"]
     assert recorder.events[0] == Typed(Target("Rename", "timesheet.exe", "New name", "Edit"), "Week 52")
+
+
+def test_unnamed_click_uses_ocr_on_allowed_window_and_skips_private() -> None:
+    probe = Probe()
+    recorder = Recorder(probe, private=lambda t: "1password" in t.window_title.casefold())
+    probe.at[(50, 50)] = element("", "Pane")
+    probe.ocr[(42, 50, 50)] = "Submit"
+    probe.at[(60, 60)] = element("", "Pane", window=WindowInfo(99, "Vault - 1Password", "1Password.exe"))
+    probe.at[(70, 70)] = element("", "Edit", password=True)
+    probe.at[(80, 80)] = element("", "Pane", window=WindowInfo(100, "PowerShell", "powershell.exe"))
+
+    recorder.on_click(50, 50)
+    recorder.on_click(60, 60)
+    recorder.on_click(70, 70)
+    recorder.on_click(80, 80)
+
+    assert probe.ocr_calls == [(42, 50, 50)]
+    assert recorder.events[0] == Clicked(Target(SHEET.title, "timesheet.exe", "", "Pane", ocr_text="Submit"))

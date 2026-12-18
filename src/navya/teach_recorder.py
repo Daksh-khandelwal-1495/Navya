@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from navya.teach import Clicked, Event, Pressed, Target, Typed
+from navya.teach import Clicked, Event, Pressed, Target, Typed, _refusal
 from navya.tools.desktop import KEY_SEQUENCES
 
 MAX_SECONDS = 300.0
@@ -60,20 +60,25 @@ class Probe(Protocol):
     def read_text(self, handle: int, name: str) -> str | None: ...
 
 
-def _target(element: dict[str, Any], with_control: bool = True) -> Target:
+def _target(element: dict[str, Any], with_control: bool = True, ocr_text: str = "") -> Target:
     window = element["window"]
     if not with_control:
         return Target(window.title, window.process.casefold(), "", "")
     kind = str(element.get("control_type", "")).split(".")[-1]
     return Target(window.title, window.process.casefold(), str(element.get("name") or ""), kind,
-                  bool(element.get("password", False)))
+                  bool(element.get("password", False)), ocr_text)
 
 
 class Recorder:
     """Turns clicks, typing activity and step keys into teach events."""
 
-    def __init__(self, probe: Probe, clock: Callable[[], float] = time.monotonic) -> None:
-        self.probe, self.clock = probe, clock
+    def __init__(
+        self,
+        probe: Probe,
+        clock: Callable[[], float] = time.monotonic,
+        private: Callable[[Target], bool] | None = None,
+    ) -> None:
+        self.probe, self.clock, self.private = probe, clock, private
         self.events: list[Event] = []
         self.stopped = False
         self._started = clock()
@@ -130,7 +135,16 @@ class Recorder:
         self._checkpoint()
         element = self.probe.element_at(x, y)
         if element is not None:
-            self.events.append(Clicked(_target(element)))
+            target = _target(element)
+            if (
+                not target.control_name.strip()
+                and _refusal(target, self.private) is None
+                and callable(ocr_at := getattr(self.probe, "ocr_at", None))
+            ):
+                label = ocr_at(element["window"].handle, x, y)
+                if label:
+                    target = _target(element, ocr_text=str(label))
+            self.events.append(Clicked(target))
 
     def on_key(self, name: str) -> None:
         if not self._alive():
@@ -265,6 +279,13 @@ class HookSession:  # pragma: no cover - needs a real desktop; exercised by the 
                 user32.UnhookWindowsHookEx(handle)
 
 
+def _is_private_target(target: Target) -> bool:
+    from navya.privacy import is_private
+    from navya.tools.desktop import WindowInfo
+
+    return is_private(WindowInfo(0, target.window_title, target.process))
+
+
 class LiveTeachRun:  # pragma: no cover - needs a real desktop
     """A recording in progress on the real desktop, for the window's Teach button."""
 
@@ -273,7 +294,7 @@ class LiveTeachRun:  # pragma: no cover - needs a real desktop
 
         backend = PywinautoBackend()
         self.open_before = {w.process.casefold() for w in backend.windows()}
-        self.recorder = Recorder(backend)
+        self.recorder = Recorder(backend, private=_is_private_target)
         self.session = HookSession(self.recorder)
         self.session.start()
         self.error = self.session.error
@@ -291,7 +312,7 @@ def record_with_bar(probe: Probe) -> Recorder:  # pragma: no cover - needs a rea
     from navya.ui.app import apply_theme
     from navya.ui.palette import BG, TEXT, dark_title_bar
 
-    recorder = Recorder(probe)
+    recorder = Recorder(probe, private=_is_private_target)
     session = HookSession(recorder)
     root = tk.Tk()
     root.title("Navya - Recording")

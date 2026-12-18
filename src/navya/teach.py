@@ -25,8 +25,8 @@ from navya.tools.desktop import (
     MESSAGING_PROCESSES,
 )
 
-TEACH_TOOLS = ("desktop.open_app", "desktop.inspect_window", "desktop.click", "desktop.type_text",
-               "desktop.press_keys")
+TEACH_TOOLS = ("desktop.open_app", "desktop.inspect_window", "desktop.click", "desktop.click_text",
+               "desktop.type_text", "desktop.press_keys")
 _MAX_STEPS = 30
 _NAVYA_PROCESSES = {"python.exe", "pythonw.exe", "navya.exe"}
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
@@ -45,6 +45,7 @@ class Target:
     control_name: str
     control_type: str
     password: bool = False
+    ocr_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +83,8 @@ class DemoStep:
         where = f" in {stable_title(self.window_title)}"
         if self.kind == "click":
             return f"click '{self.control_name}'{where}"
+        if self.kind == "click_text":
+            return f"click text '{self.control_name}'{where}"
         if self.kind == "type":
             return f"type '{self.text}' into '{self.control_name}'{where}"
         return f"press {' then '.join(self.keys)}{where}"
@@ -114,7 +117,8 @@ def build_steps(
     for event in events:
         target = event.target
         reason = _refusal(target, private)
-        if reason is None and not isinstance(event, Pressed) and not target.control_name.strip():
+        ocr_label = target.ocr_text.strip() if isinstance(event, Clicked) else ""
+        if reason is None and not isinstance(event, Pressed) and not target.control_name.strip() and not ocr_label:
             reason = "the control has no name"
         if reason is not None:
             kind = {Clicked: "click", Typed: "typing", Pressed: "key"}[type(event)]
@@ -128,6 +132,11 @@ def build_steps(
         last = steps[-1] if steps else None
         same_place = last is not None and last.window_title == target.window_title
         if isinstance(event, Clicked):
+            if not target.control_name.strip():
+                if last is not None and same_place and last.kind == "click_text" and last.control_name == ocr_label:
+                    continue
+                steps.append(DemoStep("click_text", target.window_title, target.process, ocr_label))
+                continue
             if last is not None and same_place and last.kind == "click" and last.control_name == target.control_name:
                 continue  # a double click is one step
             steps.append(DemoStep("click", target.window_title, target.process, target.control_name))
@@ -237,6 +246,9 @@ def draft_taught_skill(
         if step.kind == "click":
             recipe_steps.append({"tool": "desktop.click",
                                  "arguments": {"window_title": title, "control_name": step.control_name}})
+        elif step.kind == "click_text":
+            recipe_steps.append({"tool": "desktop.click_text",
+                                 "arguments": {"window_title": title, "text": step.control_name}})
         elif step.kind == "type":
             text = step.text
             if index not in literal:
@@ -256,8 +268,8 @@ def draft_taught_skill(
     first_window = steps[0].window_title
     expect: list[str] = []
     for step in steps:
-        if (step.window_title == first_window and step.control_name
-                and step.control_name not in expect and len(expect) < 5):
+        if (step.window_title == first_window and step.kind in ("click", "type")
+                and step.control_name and step.control_name not in expect and len(expect) < 5):
             expect.append(step.control_name)
     shown = "; ".join(s.describe() for s in steps)
     values = ", ".join(params) or "no values"

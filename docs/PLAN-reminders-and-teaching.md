@@ -54,8 +54,8 @@ are spoken if spoken replies are on); routines run a read-only task and show its
 - [x] Notifications: a small topmost Navya popup in the corner (Tk, no new dependency),
       plus speech when spoken replies are on. Popup has "Done" and "Snooze 10 min".
 - [x] `navya schedule` command lists/cancels; `navya scheduler` runs the loop headless
-      (for when the window is not open). Optional later: `navya scheduler --startup` adds a
-      Startup-folder shortcut only when the user runs it.
+      (for when the window is not open). `navya scheduler --startup` adds a Startup-folder
+      shortcut (`--remove-startup` deletes it) only when the user runs it.
 
 ### 7.4 Window, evals and real check
 - [x] Window sidebar "Scheduled" list with Cancel; the window ticks the scheduler every
@@ -80,7 +80,8 @@ Afterwards "do my timesheet entry for 3 hours" replays it with new values.
       only while recording, with a visible "Recording, Esc twice to stop" bar; auto-stops
       after 5 minutes. Input injected by software is ignored.
 - [x] A click becomes the UI Automation element under the pointer: window title, process,
-      control name and type. Clicks on unnamed elements are left out (noted in the review); OCR fallback not built.
+      control name and type. Clicks on unnamed elements fall back to privacy-redacted local
+      OCR (`desktop.click_text` in the generated recipe), or are left out if no text is found.
 - [x] Typing is not logged keystroke by keystroke: when focus leaves a field, its final
       text is read once (Value pattern). Password fields, private windows, shells, browsers,
       chat/mail apps and Navya itself are skipped entirely (recorded as "skipped").
@@ -122,6 +123,7 @@ Afterwards "do my timesheet entry for 3 hours" replays it with new values.
 ## Open items after Phases 7 and 8
 - `navya teach` and the window's Teach button have only been driven by scripted input on a
   test app; nobody has yet taught a task by hand.
-- Clicks on unnamed controls are left out; an OCR-word fallback was planned but not built.
-- `navya scheduler --startup` (a Startup-folder shortcut) was not built; reminders fire only
-  while the window or `navya scheduler` is open.
+- **DONE (2026-12-18):** Clicks on unnamed controls now fall back to local privacy-redacted OCR
+  (`PywinautoBackend.ocr_at` + `desktop.click_text`, verified on a compiled custom-painted WinForms `.exe`).
+- **DONE (2026-12-18):** `navya scheduler --startup` and `--remove-startup` create/delete
+  `Navya Scheduler.lnk` in the user's Startup folder (verified on real Windows `.lnk` creation/inspection).

@@ -223,3 +223,50 @@ def test_launches_and_open_first_defaults() -> None:
     assert launches_for(steps, lambda _t: None)["timesheet.exe"] == ("timesheet", "timesheet.exe")
     assert default_open_first(steps, {"timesheet.exe"}) is False
     assert default_open_first(steps, set()) is True
+
+
+def test_unnamed_click_with_ocr_text_becomes_click_text_and_replays(tmp_path: Path) -> None:
+    import json
+
+    from navya.agent import Agent
+    from navya.evals.runner import build
+
+    target = Target("Untitled - Writer", "writer.exe", "", "Pane", ocr_text="Preview")
+    steps, skipped = build_steps([Clicked(target), Clicked(target)])
+    assert skipped == []
+    assert [(s.kind, s.control_name) for s in steps] == [("click_text", "Preview")]
+    assert "click text 'Preview'" in steps[0].describe()
+
+    folder = save_taught_skill(
+        tmp_path / "skills",
+        "preview-doc",
+        "Click Preview in Writer",
+        steps,
+        {"writer.exe": ("Writer", "writer.exe")},
+    )
+    data = tomllib.loads((folder / "skill.toml").read_text(encoding="utf-8"))
+    assert data["expect"] == []  # OCR text is not a UIA control name for smoke checks
+    assert data["recipes"][0]["steps"] == [
+        {"tool": "desktop.click_text", "arguments": {"window_title": "Writer", "text": "Preview"}}
+    ]
+
+    controller, infos, env = build(tmp_path / "rt")
+    pack = load_pack(folder, set(controller.registry.names()))
+    env.desktop_service.add_app(pack.apps[0])
+    controller.skill_packs = [pack]
+
+    class Model:
+        def __init__(self) -> None:
+            self.turns = [
+                {"done": False, "answer": "", "steps": [
+                    {"name": "recipe.preview-doc.replay", "arguments": {}, "expected_outcome": "ok"}
+                ]},
+                {"done": True, "answer": "Done.", "steps": []},
+            ]
+
+        def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+            return json.dumps(self.turns.pop(0) if len(self.turns) > 1 else self.turns[0])
+
+    outcome = Agent(Model(), controller, infos).run("Preview doc")
+    assert outcome.state.value == "completed"
+    assert env.desktop.published is True

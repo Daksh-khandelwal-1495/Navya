@@ -171,3 +171,57 @@ def test_snoozing_a_fired_reminder_reminds_again(tmp_path: Path) -> None:
     again = store.items()[0]
     assert again["text"] == "call the bank"
     assert datetime.fromisoformat(again["next_run"]) == at(18, 17, 10)
+
+
+def test_startup_shortcut_path_uses_appdata(monkeypatch, tmp_path: Path) -> None:
+    from navya.scheduler import startup_shortcut_path
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    expected = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Navya Scheduler.lnk"
+    assert startup_shortcut_path() == expected
+
+
+def test_scheduler_launch_command_prefers_pythonw_and_validates_model(tmp_path: Path) -> None:
+    import pytest
+
+    from navya.scheduler import scheduler_launch_command
+
+    py = tmp_path / "python.exe"
+    pyw = tmp_path / "pythonw.exe"
+    py.write_text("", encoding="utf-8")
+    assert scheduler_launch_command("auto", False, python=py) == (
+        str(py), "-m navya scheduler --model auto",
+    )
+    pyw.write_text("", encoding="utf-8")
+    assert scheduler_launch_command("nvidia", True, python=py) == (
+        str(pyw), "-m navya scheduler --model nvidia --speak",
+    )
+    with pytest.raises(ValueError):
+        scheduler_launch_command("bad;model", False, python=py)
+
+
+def test_cli_scheduler_startup_and_remove_in_temp_appdata(monkeypatch, tmp_path: Path) -> None:
+    import sys
+
+    from typer.testing import CliRunner
+
+    from navya import cli
+    from navya.scheduler import startup_shortcut_path
+
+    if sys.platform != "win32":
+        return
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    res = runner.invoke(cli.app, ["scheduler", "--startup", "--model", "nvidia", "--speak"])
+    assert res.exit_code == 0, res.stdout
+    shortcut = startup_shortcut_path()
+    assert shortcut.is_file()
+    assert "Navya Scheduler.lnk" in res.stdout
+
+    removed = runner.invoke(cli.app, ["scheduler", "--remove-startup"])
+    assert removed.exit_code == 0, removed.stdout
+    assert not shortcut.exists()
+    again = runner.invoke(cli.app, ["scheduler", "--remove-startup"])
+    assert again.exit_code == 0
+    assert "no startup shortcut" in again.stdout.lower()

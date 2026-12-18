@@ -619,18 +619,55 @@ def schedule(
 def scheduler(
     model: str = typer.Option("auto", "--model", help="Brain for routines: auto, ollama, nvidia."),
     speak_out: bool = typer.Option(False, "--speak", help="Also say reminders aloud."),
+    startup: bool = typer.Option(
+        False, "--startup", help="Add a Startup-folder shortcut so Navya Scheduler starts at login."
+    ),
+    remove_startup: bool = typer.Option(
+        False, "--remove-startup", help="Remove the Startup-folder shortcut."
+    ),
 ) -> None:
     """Keep reminders and routines running without the window (Ctrl+C to stop)."""
 
     import queue
+    import sys
     import threading
     import tkinter as tk
 
     from navya.schedule import ScheduleStore
-    from navya.scheduler import Scheduler, SchedulerLock
+    from navya.scheduler import (
+        Scheduler,
+        SchedulerLock,
+        install_startup_shortcut,
+        remove_startup_shortcut,
+        scheduler_launch_command,
+        startup_shortcut_path,
+    )
     from navya.speech import speak
     from navya.ui.app import apply_theme
     from navya.ui.notice import Notice
+
+    if startup and remove_startup:
+        raise typer.BadParameter("Choose either --startup or --remove-startup.")
+    if remove_startup:
+        path = startup_shortcut_path()
+        if remove_startup_shortcut(path):
+            console.print(f"Removed Startup shortcut: {path}", markup=False)
+        else:
+            console.print(f"No Startup shortcut found at: {path}", markup=False)
+        return
+    if startup:
+        try:
+            target, args = scheduler_launch_command(model, speak_out)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        if sys.platform != "win32":
+            console.print("Startup shortcuts are supported on Windows only.", markup=False)
+            raise typer.Exit(code=1)
+        path = install_startup_shortcut(startup_shortcut_path(), target, args, Path.cwd())
+        console.print(f"Startup shortcut created: {path}", markup=False)
+        console.print(f"Target: {target} {args}", markup=False)
+        console.print("Remove anytime with: navya scheduler --remove-startup", markup=False)
+        return
 
     settings = Settings.default()
     lock = SchedulerLock(settings.data_dir / "scheduler.lock")

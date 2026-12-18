@@ -430,6 +430,23 @@ class PywinautoBackend:
         except Exception:  # noqa: BLE001 - nothing focused or readable
             return None
 
+    def ocr_at(self, handle: int, x: int, y: int) -> str | None:
+        """Visible OCR label at screen point ``(x, y)`` inside a non-private window."""
+
+        from navya.privacy import capture_rect_private_safe, is_private
+        from navya.tools.ocr import windows_ocr_words
+
+        try:
+            if is_private(_window_info(handle)):
+                return None
+            bounds = _win32_rect(handle)
+            if not (bounds[0] <= x <= bounds[2] and bounds[1] <= y <= bounds[3]):
+                return None
+            shot = capture_rect_private_safe(bounds)
+            return _ocr_word_at(windows_ocr_words(shot), x - bounds[0], y - bounds[1])
+        except Exception:  # noqa: BLE001 - OCR unavailable or window closed
+            return None
+
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
         if self._busy(handle):
             from types import SimpleNamespace
@@ -609,6 +626,33 @@ def _match_screen_words(
                 right = max(w.x + w.width for w in part)
                 bottom = max(w.y + w.height for w in part)
                 return " ".join(w.text for w in part), (left, top, right, bottom)
+    return None
+
+
+def _ocr_word_at(
+    lines: list[list[Any]], rel_x: float, rel_y: float, pad: float = 8.0
+) -> str | None:
+    """Return the visible OCR word/phrase at window-relative ``(rel_x, rel_y)``."""
+
+    for line in lines:
+        for idx, word in enumerate(line):
+            if (
+                word.x - pad <= rel_x <= word.x + word.width + pad
+                and word.y - pad <= rel_y <= word.y + word.height + pad
+            ):
+                start = end = idx
+                while start > 0:
+                    prev, cur = line[start - 1], line[start]
+                    if cur.x - (prev.x + prev.width) > max(prev.height, cur.height) * 0.9:
+                        break
+                    start -= 1
+                while end + 1 < len(line):
+                    cur, nxt = line[end], line[end + 1]
+                    if nxt.x - (cur.x + cur.width) > max(cur.height, nxt.height) * 0.9:
+                        break
+                    end += 1
+                phrase = " ".join(str(w.text).strip() for w in line[start : end + 1]).strip()
+                return phrase[:60] if phrase else None
     return None
 
 

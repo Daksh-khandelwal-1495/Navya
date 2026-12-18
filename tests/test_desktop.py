@@ -225,6 +225,20 @@ def test_worker_thread_pointer_element_frees_com_before_main_gc() -> None:
     gc.collect()
 
 
+def test_ocr_word_at_picks_contiguous_label_near_click() -> None:
+    from navya.tools.desktop import _ocr_word_at
+    from navya.tools.ocr import OcrWord
+
+    lines = [[
+        OcrWord("Save", 20, 40, 40, 20),
+        OcrWord("changes", 68, 40, 52, 20),
+        OcrWord("Cancel", 200, 40, 50, 20),
+    ]]
+    assert _ocr_word_at(lines, 35, 48) == "Save changes"
+    assert _ocr_word_at(lines, 220, 48) == "Cancel"
+    assert _ocr_word_at(lines, 400, 48) is None
+
+
 def test_inspect_waits_for_ui_change_after_input() -> None:
     backend = FakeBackend()
     snapshots = iter([

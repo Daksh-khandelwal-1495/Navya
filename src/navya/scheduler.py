@@ -8,6 +8,7 @@ enforced by the controller, not by asking the model to behave.
 from __future__ import annotations
 
 import dataclasses
+import os
 import sys
 import threading
 from collections.abc import Callable
@@ -136,3 +137,70 @@ class SchedulerLock:
         finally:
             self._file.close()
             self._file = None
+
+
+_SCHEDULER_MODELS = frozenset({"auto", "ollama", "nvidia", "cloud"})
+
+
+def startup_shortcut_path(appdata: Path | None = None) -> Path:
+    """User Startup folder shortcut path for ``navya scheduler``."""
+
+    base = appdata or Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    return base / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Navya Scheduler.lnk"
+
+
+def scheduler_launch_command(
+    model: str = "auto", speak_out: bool = False, python: Path | None = None
+) -> tuple[str, str]:
+    """Executable and argument line for the Startup shortcut (prefers ``pythonw.exe``)."""
+
+    if model not in _SCHEDULER_MODELS:
+        raise ValueError(f"Unsupported scheduler model {model!r}.")
+    exe = python or Path(sys.executable)
+    windowless = exe.with_name("pythonw.exe")
+    target = str(windowless if exe.name.lower() == "python.exe" and windowless.is_file() else exe)
+    args = f"-m navya scheduler --model {model}" + (" --speak" if speak_out else "")
+    return target, args
+
+
+def install_startup_shortcut(
+    shortcut_path: Path,
+    target: str,
+    arguments: str,
+    workdir: Path,
+) -> Path:
+    """Create a Windows Startup ``.lnk`` shortcut (only on explicit user request)."""
+
+    if sys.platform != "win32":
+        raise OSError("Startup shortcuts are supported on Windows only.")
+    import gc
+
+    import pythoncom  # type: ignore[import-untyped]
+    import win32com.client  # type: ignore[import-untyped]
+
+    shortcut_path.parent.mkdir(parents=True, exist_ok=True)
+    pythoncom.CoInitialize()
+    try:
+        def create() -> None:
+            shell = win32com.client.Dispatch("WScript.Shell")
+            link = shell.CreateShortcut(str(shortcut_path))
+            link.TargetPath = target
+            link.Arguments = arguments
+            link.WorkingDirectory = str(workdir)
+            link.Description = "Navya reminders and read-only routines"
+            link.Save()
+
+        create()
+        gc.collect()
+    finally:
+        pythoncom.CoUninitialize()
+    return shortcut_path
+
+
+def remove_startup_shortcut(shortcut_path: Path) -> bool:
+    """Remove the Startup shortcut if present; returns whether one was removed."""
+
+    if not shortcut_path.exists():
+        return False
+    shortcut_path.unlink()
+    return True

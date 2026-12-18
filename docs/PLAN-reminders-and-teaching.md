@@ -23,14 +23,14 @@ notes.md", "What reminders do I have?", "Cancel the bank reminder". Reminders po
 are spoken if spoken replies are on); routines run a read-only task and show its answer.
 
 ### 7.1 Schedule store and time parsing (`navya/schedule.py`)
-- [ ] `ScheduledItem`: id, kind (`reminder` | `routine`), text (message or goal), rule,
+- [x] `ScheduledItem`: id, kind (`reminder` | `routine`), text (message or goal), rule,
       next run, last run, created.
-- [ ] Rules: once at a time, or repeating `daily` / `weekdays` / `weekly:<day>` at HH:MM.
-- [ ] Deterministic parser for the time phrase (the model never does time arithmetic):
+- [x] Rules: once at a time, or repeating `daily` / `weekdays` / `weekly:<day>` at HH:MM.
+- [x] Deterministic parser for the time phrase (the model never does time arithmetic):
       "at 5", "at 5pm", "at 17:30", "in 10 minutes", "in 2 hours", "tomorrow at 9",
       "every day at 9", "every weekday at 8:30", "every Monday at 9am". "At 5" means the next
       5 o'clock from now that is in the future (5 pm if it is after 5 am).
-- [ ] `ScheduleStore` (JSON, `data/schedule.json`): add, list, cancel, due(now),
+- [x] `ScheduleStore` (JSON, `data/schedule.json`): add, list, cancel, due(now),
       mark_ran(id, now) which computes the next run. Bounded (100 items, 300 chars each);
       a corrupt file never crashes Navya.
 - [ ] Missed runs while Navya was closed: a reminder fires once, late, marked "(missed, was

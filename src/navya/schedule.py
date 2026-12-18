@@ -1,0 +1,211 @@
+"""Reminders and routines: when things should happen, kept on this PC.
+
+Time phrases are parsed here, deterministically, so a model never does time arithmetic.
+Times are local wall-clock times, stored with their UTC offset.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+_MAX_TEXT = 300
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_TIME = re.compile(
+    r"(?P<word>noon|midnight)|(?P<h>\d{1,2})(?::(?P<m>\d{2}))?\s*(?P<ap>[ap]\.?m\.?)?(?![\w:])",
+    re.IGNORECASE,
+)
+_IN = re.compile(r"\bin\s+(\d+)\s*(minutes?|mins?|hours?|hrs?)\b", re.IGNORECASE)
+_EVERY = re.compile(
+    r"\b(every\s+day|daily|every\s+weekday|every\s+(" + "|".join(_DAYS) + r"))\b",
+    re.IGNORECASE,
+)
+Rule = dict[str, Any]
+
+
+class ScheduleError(ValueError):
+    """A time phrase or schedule change that Navya will not guess at."""
+
+
+def _clock(phrase: str) -> tuple[int, int, bool]:
+    """Hour, minute, and whether the hour is unambiguous (am/pm or 24-hour)."""
+
+    match = _TIME.search(phrase)
+    if match is None:
+        raise ScheduleError(f"No time found in {phrase!r}; say e.g. 'at 5 pm' or 'in 10 minutes'.")
+    if match.group("word"):
+        return (12, 0, True) if match.group("word").casefold() == "noon" else (0, 0, True)
+    hour, minute = int(match.group("h")), int(match.group("m") or 0)
+    ampm = (match.group("ap") or "").casefold().replace(".", "")
+    if minute > 59 or hour > 23 or (ampm and not 1 <= hour <= 12):
+        raise ScheduleError(f"{match.group(0)!r} is not a time of day.")
+    if ampm:
+        return (hour % 12) + (12 if ampm == "pm" else 0), minute, True
+    return hour, minute, hour == 0 or hour > 12
+
+
+def next_occurrence(rule: Rule, after: datetime) -> datetime | None:
+    """The first run of a repeating rule strictly after ``after``; None for one-off rules."""
+
+    if rule["repeat"] == "once":
+        return None
+    day = after.replace(hour=rule["hour"], minute=rule["minute"], second=0, microsecond=0)
+    for _ in range(8):
+        if day > after and (
+            rule["repeat"] == "daily"
+            or (rule["repeat"] == "weekdays" and day.weekday() < 5)
+            or (rule["repeat"] == "weekly" and day.weekday() == rule["weekday"])
+        ):
+            return day
+        day += timedelta(days=1)
+    raise ScheduleError(f"Cannot work out when {rule!r} runs next.")  # pragma: no cover
+
+
+def parse_when(phrase: str, now: datetime) -> tuple[datetime, Rule]:
+    """First run and rule for phrases like 'at 5', 'in 10 minutes', 'every weekday at 9'."""
+
+    text = " ".join(phrase.split())
+    if relative := _IN.search(text):
+        amount, unit = int(relative.group(1)), relative.group(2).casefold()
+        minutes = amount * (60 if unit.startswith("h") else 1)
+        if not 1 <= minutes <= 7 * 24 * 60:
+            raise ScheduleError("Say a delay between 1 minute and 7 days.")
+        return now + timedelta(minutes=minutes), {"repeat": "once", "phrase": relative.group(0)}
+    if every := _EVERY.search(text):
+        words = every.group(1).casefold().split()
+        hour, minute, _explicit = _clock(text[every.end():])
+        rule: Rule = {"hour": hour, "minute": minute, "phrase": text[every.start():]}
+        if words[-1] in ("day", "daily") or words == ["daily"]:
+            rule["repeat"] = "daily"
+        elif words[-1] == "weekday":
+            rule["repeat"] = "weekdays"
+        else:
+            rule.update(repeat="weekly", weekday=_DAYS.index(words[-1]))
+        first = next_occurrence(rule, now)
+        assert first is not None
+        return first, rule
+    if re.search(r"\b(every|each)\b", text, re.IGNORECASE):
+        raise ScheduleError("Repeat every day, every weekday, or every <day of the week>.")
+    tomorrow = re.search(r"\btomorrow\b", text, re.IGNORECASE)
+    at = re.search(r"\bat\s+(.*)$", text, re.IGNORECASE)
+    if not at:
+        raise ScheduleError(f"No time found in {phrase!r}; say e.g. 'at 5 pm' or 'in 10 minutes'.")
+    hour, minute, explicit = _clock(at.group(1))
+    base = now.replace(second=0, microsecond=0)
+    if tomorrow:  # "tomorrow at 9" means 9 as written (9 am) unless am/pm says otherwise
+        candidates = [(base + timedelta(days=1)).replace(hour=hour, minute=minute)]
+    else:  # "at 5": the next 5 o'clock, am or pm, that is still ahead
+        hours = [hour] if explicit else sorted({hour % 12, hour % 12 + 12})
+        candidates = [(base + timedelta(days=d)).replace(hour=h, minute=minute)
+                      for d in (0, 1) for h in hours]
+    future = [c for c in candidates if c > now]
+    if not future:  # pragma: no cover - two days of candidates always include a future one
+        raise ScheduleError("That time has passed.")
+    return min(future), {"repeat": "once", "phrase": at.group(0)}
+
+
+def _time_of_day(moment: datetime) -> str:
+    hour = moment.hour % 12 or 12
+    return f"{hour}:{moment.minute:02d} {'am' if moment.hour < 12 else 'pm'}"
+
+
+def _moment(moment: datetime) -> str:
+    return f"{moment:%a} {moment.day} {moment:%b} {_time_of_day(moment)}"
+
+
+def describe(item: dict[str, Any]) -> str:
+    """'reminder 'call the bank' at Fri 18 Dec 5:00 pm' and similar."""
+
+    rule, when = item["rule"], datetime.fromisoformat(item["next_run"])
+    head = f"{item['kind']} '{item['text']}'"
+    if rule["repeat"] == "once":
+        return f"{head} at {_moment(when)}"
+    every = {"daily": "every day", "weekdays": "every weekday"}.get(
+        rule["repeat"], f"every {_DAYS[rule.get('weekday', 0)].capitalize()}"
+    )
+    at = _time_of_day(when.replace(hour=rule["hour"], minute=rule["minute"]))
+    return f"{head} {every} at {at} (next {_moment(when)})"
+
+
+class ScheduleStore:
+    """Scheduled reminders and routines in a small JSON file, at most ``limit`` of them."""
+
+    def __init__(self, path: Path, limit: int = 100) -> None:
+        self.path, self.limit = path, limit
+        self._lock = threading.RLock()
+
+    def _load(self) -> list[dict[str, Any]]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return [i for i in items if isinstance(i, dict) and {"id", "next_run", "rule"} <= i.keys()]
+
+    def _save(self, items: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=1), encoding="utf-8")
+        temp.replace(self.path)
+
+    def items(self) -> list[dict[str, Any]]:
+        return sorted(self._load(), key=lambda i: datetime.fromisoformat(i["next_run"]))
+
+    def add(self, kind: str, text: str, when: str, now: datetime) -> dict[str, Any]:
+        if kind not in ("reminder", "routine"):
+            raise ScheduleError(f"Unknown kind {kind!r}.")
+        text = " ".join(text.split())
+        if not text or len(text) > _MAX_TEXT:
+            raise ScheduleError(f"Say what to do in 1 to {_MAX_TEXT} characters.")
+        first, rule = parse_when(when, now)
+        item = {"id": uuid.uuid4().hex[:8], "kind": kind, "text": text, "rule": rule,
+                "next_run": first.isoformat(), "last_run": None, "created": now.isoformat()}
+        with self._lock:
+            items = self._load()
+            if len(items) >= self.limit:
+                raise ScheduleError(f"Navya keeps at most {self.limit} scheduled items; cancel one.")
+            self._save([*items, item])
+        return item
+
+    def cancel(self, words: str) -> int:
+        needle = " ".join(words.split()).casefold()
+        if not needle:
+            return 0
+        with self._lock:
+            items = self._load()
+            kept = [i for i in items if needle not in i["text"].casefold() and i["id"] != needle]
+            self._save(kept)
+        return len(items) - len(kept)
+
+    def due(self, now: datetime) -> list[dict[str, Any]]:
+        return [i for i in self.items() if datetime.fromisoformat(i["next_run"]) <= now]
+
+    def mark_ran(self, item_id: str, now: datetime) -> None:
+        with self._lock:
+            items, kept = self._load(), []
+            for item in items:
+                if item["id"] == item_id:
+                    upcoming = next_occurrence(item["rule"], now)
+                    if upcoming is None:
+                        continue  # one-off: done
+                    item = {**item, "next_run": upcoming.isoformat(), "last_run": now.isoformat()}
+                kept.append(item)
+            self._save(kept)
+
+    def snooze(self, item_id: str, minutes: int, now: datetime) -> None:
+        with self._lock:
+            item = next((i for i in self._load() if i["id"] == item_id), None)
+            if item is None:
+                return
+            if item["rule"]["repeat"] == "once":
+                items = [{**i, "next_run": (now + timedelta(minutes=minutes)).isoformat()}
+                         if i["id"] == item_id else i for i in self._load()]
+                self._save(items)
+                return
+            self.mark_ran(item_id, now)  # a repeating item keeps its rule; snooze a copy
+            self.add(item["kind"], item["text"], f"in {minutes} minutes", now)

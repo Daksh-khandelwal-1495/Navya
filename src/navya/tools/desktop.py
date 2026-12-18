@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Annotated, Any, Protocol, cast
 
@@ -137,6 +138,7 @@ def windows_is_admin() -> bool:
 
 
 _UIA_EXECUTOR: ThreadPoolExecutor | None = None
+_UIA_TIMEOUT = 20.0  # seconds; an app that stops responding must not freeze Navya
 
 
 def _uia_executor() -> ThreadPoolExecutor:
@@ -160,7 +162,18 @@ class PywinautoBackend:
                 # Release UIA COM wrappers on the same STA thread that created them.
                 gc.collect()
 
-        return _uia_executor().submit(run).result()
+        global _UIA_EXECUTOR
+        future = _uia_executor().submit(run)
+        try:
+            return future.result(timeout=_UIA_TIMEOUT)
+        except FutureTimeout as exc:
+            # Abandon the stuck thread; later calls get a fresh one instead of queueing forever.
+            stuck, _UIA_EXECUTOR = _UIA_EXECUTOR, None
+            if stuck is not None:
+                stuck.shutdown(wait=False, cancel_futures=True)
+            raise DesktopAccessError(
+                "The app stopped responding to accessibility requests; try again or restart it."
+            ) from exc
 
     def launch(self, executable: str) -> None:
         if executable.startswith("shell:AppsFolder\\"):
@@ -352,7 +365,9 @@ class DesktopService:
         self._grants: set[str] = set()  # apps allowed for the current task only
         self._last_controls: dict[int, list[dict[str, str]]] = {}
         self._pending_change: set[int] = set()
-        self._located_icons: dict[tuple[int, str], tuple[int, int, int, int]] = {}
+        # (window, target) -> (icon rect, window bounds when it was located)
+        self._located_icons: dict[tuple[int, str], tuple[tuple[int, int, int, int],
+                                                         tuple[int, int, int, int]]] = {}
         self._is_admin = is_admin
 
     def _guard(self) -> None:
@@ -522,18 +537,23 @@ class DesktopService:
             bounds[1] + round(ny2 * height / 1000),
         )
         self._backend.highlight(rect)
-        self._located_icons[(handle, target.casefold())] = rect
+        self._located_icons[(handle, target.casefold())] = (rect, bounds)
         return rect
 
     def click_icon(self, window_title: str, target: str) -> dict[str, Any]:
         """Click an icon previously located and highlighted by ``find_icon``."""
 
         handle = self._check_target(window_title)
-        rect = self._located_icons.pop((handle, target.casefold()), None)
-        if rect is None:
+        located = self._located_icons.pop((handle, target.casefold()), None)
+        if located is None:
             raise DesktopAccessError(
                 f"Locate {target!r} with desktop.find_icon first so Navya can highlight it for approval."
             )
+        rect, bounds = located
+        if self._backend.capture_window(handle)[1] != bounds:
+            # The box is in screen pixels; a moved or resized window would put it elsewhere.
+            raise DesktopAccessError("The window moved or resized after the icon was located; "
+                                     "locate it again.")
         self._backend.highlight(rect)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
@@ -592,6 +612,11 @@ class DesktopService:
 
         self._guard()
         matches = [w for w in self._backend.windows() if self._allowed(w, window_title)]
+        if not matches and self._pending_change and self.change_wait_seconds > 0:
+            deadline = self._clock() + self.change_wait_seconds
+            while not matches and self._clock() < deadline:
+                self._sleep(0.05)
+                matches = [w for w in self._backend.windows() if self._allowed(w, window_title)]
         if len(matches) > 1:
             raise DesktopAccessError("That title matches more than one window; be more specific.")
         if matches and self._owner(matches[0], window_title) not in self.input_apps:

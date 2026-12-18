@@ -38,8 +38,8 @@ _APPS = {
     "mspaint.exe": WindowInfo(_PAINT, "Untitled - Paint", "mspaint.exe"),
 }
 _CALC_BUTTONS = [*_DIGITS, *_OPERATORS, "Equals", "Clear"]
-_NOTEPAD_CONTROLS = [("Text editor", "Edit"), ("File", "MenuItem"), ("Edit", "MenuItem"),
-                     ("View", "MenuItem")]
+_NOTEPAD_CONTROLS = [("Text editor", "Edit"), ("Add New Tab", "Button"), ("File", "MenuItem"),
+                     ("Edit", "MenuItem"), ("View", "MenuItem")]
 _PAINT_TOOLS = ["Pencil", "Fill", "Text", "Brushes", "Shapes", "Black", "Red", "Blue"]
 
 
@@ -160,14 +160,24 @@ class FakeDesktop:
             if control_name not in names:
                 raise DesktopAccessError(f"No control named {control_name!r} in that window.")
             self.clicks.append(control_name)
+            if handle == _NOTEPAD and control_name == "Add New Tab":
+                self._set_notepad_untitled()
             return
         if control_name not in names or control_name.startswith("Display"):
             raise DesktopAccessError(f"No control named {control_name!r} in that window.")
         self.clicks.append(control_name)
-        if handle == _PAINT:
+        if handle == _NOTEPAD and control_name == "Add New Tab":
+            self._set_notepad_untitled()
+        elif handle == _PAINT:
             self.paint_tool = control_name
         elif handle == _CALC:
             self._press(control_name)
+
+    def _set_notepad_untitled(self) -> None:
+        updated = WindowInfo(_NOTEPAD, "Untitled - Notepad", "Notepad.exe")
+        self._windows = [updated if w.handle == _NOTEPAD else w for w in self._windows]
+        if self.front is not None and self.front.handle == _NOTEPAD:
+            self.front = updated
 
     def _press(self, control_name: str) -> None:
         if control_name in _DIGITS:

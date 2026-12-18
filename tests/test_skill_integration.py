@@ -154,3 +154,32 @@ def test_model_output_cannot_claim_fixed_fields() -> None:
 
     with pytest.raises(ValidationError):
         _Step.model_validate({"name": "x", "arguments": {}, "fixed_fields": ["url"]})
+
+
+def test_quick_note_opens_new_tab_when_notepad_restores_previous_tab(tmp_path: Path) -> None:
+    from navya.evals.tasks import QUICK_NOTE_SKILL
+    from navya.skillpacks import load_pack
+    from navya.tools.desktop import WindowInfo
+
+    controller, infos, env = build(tmp_path)
+    # Simulate Windows 11 Notepad restoring an existing saved tab.
+    env.desktop.add_window(300, "notes.txt - Notepad", "Notepad.exe", [
+        ("Text editor", "Edit"), ("Add New Tab", "Button"),
+    ])
+    folder = tmp_path / "quick-note"
+    folder.mkdir()
+    (folder / "skill.toml").write_text(QUICK_NOTE_SKILL, encoding="utf-8")
+    controller.skill_packs = [load_pack(folder, set(controller.registry.names()))]
+    model = Recorder(
+        {"done": False, "answer": "", "steps": [
+            {"name": "recipe.quick-note.write", "arguments": {"text": "call bank"}, "expected_outcome": "o"},
+        ]},
+        {"done": True, "answer": "Noted.", "steps": []},
+    )
+    outcome = Agent(model, controller, infos).run("Take a quick note: call bank")
+    assert outcome.state.value == "completed"
+    assert env.desktop.notepad_text == "call bank"
+    assert [r.tool_name for r in outcome.results[:3]] == [
+        "desktop.open_app", "desktop.click", "desktop.type_text",
+    ]
+    assert WindowInfo(300, "Untitled - Notepad", "Notepad.exe") in env.desktop.windows()

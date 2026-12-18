@@ -111,28 +111,53 @@ def spoken_summary(request: ApprovalRequest) -> str:
     return f"Navya wants to {step(request.tool_name, dict(target))}."
 
 
+_COMMAND = re.compile(
+    r"^\s*(yes|yeah|yep|yup|sure|okay|ok|go ahead|do it|approve|approved|no|nope)\s*$|send it",
+    re.IGNORECASE,
+)
+
+
+def voice_approval_verdict(
+    request: ApprovalRequest,
+    listen: Listen,
+    speak: Speak,
+    stop_when: Callable[[], bool] = lambda: False,
+) -> bool | None:
+    """Ask out loud and return True/False, or None if cancelled or nothing was heard."""
+
+    external = "external_side_effect" in request.consequence
+    prompt = spoken_summary(request) + (
+        " This sends something outside your computer. Say send it to confirm, or no."
+        if external else " Say yes to approve, or no."
+    )
+    speaker = speak(prompt)
+    try:
+        heard = ""
+        for _ in range(3):
+            if stop_when():
+                return None
+            heard = listen()
+            if stop_when():
+                return None
+            if _COMMAND.search(heard) or not is_echo(heard, prompt):
+                break
+    except VoiceError:
+        return None
+    finally:
+        if stop_when() and speaker is not None and getattr(speaker, "active", False):
+            speaker.stop()
+    if _NO.search(heard):
+        return False
+    if external:
+        return re.search(r"\bsend it\b", heard, re.IGNORECASE) is not None
+    return _YES.search(heard) is not None
+
+
 def voice_approver(listen: Listen, speak: Speak) -> Callable[[ApprovalRequest], bool]:
     """Ask out loud; "yes" approves, "send it" is required for anything sent outside."""
 
     def approve(request: ApprovalRequest) -> bool:
-        external = "external_side_effect" in request.consequence
-        prompt = spoken_summary(request) + (
-            " This sends something outside your computer. Say send it to confirm, or no."
-            if external else " Say yes to approve, or no."
-        )
-        speak(prompt)
-        try:
-            heard = ""
-            for _ in range(3):
-                heard = listen()
-                if not is_echo(heard, prompt):
-                    break
-        except VoiceError:
-            return False
-        if _NO.search(heard):
-            return False
-        if external:
-            return re.search(r"\bsend it\b", heard, re.IGNORECASE) is not None
-        return _YES.search(heard) is not None
+        verdict = voice_approval_verdict(request, listen, speak)
+        return bool(verdict)
 
     return approve

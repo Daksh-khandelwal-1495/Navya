@@ -490,12 +490,22 @@ class NavyaApp:
     # ----- approvals ------------------------------------------------------
     def _approve_from_worker(self, request: ApprovalRequest) -> bool:
         answered = threading.Event()
+        lock = threading.Lock()
         answer = [False]
-        self._events.put(("approve", (request, answered, answer)))
+
+        def settle(value: bool) -> None:
+            with lock:
+                if not answered.is_set():
+                    answer[0] = value
+                    answered.set()
+
+        self._events.put(("approve", (request, answered, settle)))
         answered.wait(timeout=120)
         return answer[0]
 
-    def _approval_window(self, request: ApprovalRequest) -> bool:
+    def _approval_window(
+        self, request: ApprovalRequest, answered: threading.Event | None = None
+    ) -> bool:
         import json
 
         window = tk.Toplevel(self.root, bg=BG)
@@ -549,6 +559,14 @@ class NavyaApp:
         except (OSError, AttributeError, tk.TclError):
             pass
         window.grab_set()
+        if answered is not None:
+            def watch() -> None:
+                if answered.is_set():
+                    choose(False)
+                elif window.winfo_exists():
+                    window.after(50, watch)
+
+            window.after(50, watch)
         self.root.wait_window(window)
         return chosen[0]
 
@@ -562,9 +580,29 @@ class NavyaApp:
                 if kind == "log":
                     self._write(*value)
                 elif kind == "approve":
-                    request, answered, answer = value
+                    request, answered, settle = value
+                    if answered.is_set():
+                        continue
+                    if self.conversation.get():
+                        def listen_approval(
+                            req: ApprovalRequest = request,
+                            done: threading.Event = answered,
+                            resolve: Callable[[bool], None] = settle,
+                        ) -> None:
+                            from navya.conversation import voice_approval_verdict
+
+                            verdict = voice_approval_verdict(
+                                req, self.listen, self.speaker, stop_when=done.is_set
+                            )
+                            if verdict is not None:
+                                resolve(verdict)
+
+                        threading.Thread(target=listen_approval, daemon=True).start()
                     try:
-                        answer[0] = self.approval_dialog(request)
+                        if self.approval_dialog == self._approval_window:
+                            settle(self._approval_window(request, answered))
+                        else:
+                            settle(self.approval_dialog(request))
                     finally:
                         answered.set()
                 elif kind == "done":

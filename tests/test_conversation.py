@@ -126,6 +126,19 @@ def test_voice_approval_hears_nothing_means_no() -> None:
     assert approve(request("desktop.click", "{}", "interactive")) is False
 
 
+def test_voice_approval_accepts_short_yes_on_first_listen() -> None:
+    calls = 0
+
+    def listen() -> str:
+        nonlocal calls
+        calls += 1
+        return "yes" if calls == 1 else "never reached"
+
+    approve = voice_approver(listen=listen, speak=lambda t: Speaker())
+    assert approve(request("desktop.click", "{}", "interactive")) is True
+    assert calls == 1
+
+
 def test_spoken_summary_is_short_and_readable() -> None:
     batch = request("3 steps", '[{"tool": "desktop.open_app", "arguments": {"app": "clock"}}, '
                     '{"tool": "desktop.click", "arguments": {"control_name": "Start"}}]',

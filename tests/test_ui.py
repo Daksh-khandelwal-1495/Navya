@@ -344,3 +344,107 @@ def test_window_conversation_mode(root, tmp_path: Path) -> None:
     assert "workspace.list_files" in ui.log.get("1.0", "end")
     assert any("Okay" in s for s in said)
     ui.close()
+
+
+def test_conversation_mode_voice_approval_wins_and_closes_dialog(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    from .test_conversation import Speaker, scripted
+
+    said: list[str] = []
+    ui = NavyaApp(
+        root,
+        base_dir=tmp_path,
+        ai_status=lambda: "x",
+        confirm=lambda _t, _m: True,
+        listen=scripted("Create a file named a.txt with text: hi", "yes", "goodbye"),
+        speaker=lambda t: said.append(t) or Speaker(),
+    )
+    ui.live_check.invoke()
+    ui.conversation.set(True)
+    ui.speak_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Conversation ended"))
+    assert (tmp_path / "data" / "workspace" / "a.txt").read_text() == "hi"
+    assert any("say yes to approve" in s.lower() for s in said)
+    ui.close()
+
+
+def test_conversation_mode_unclear_voice_denies_approval(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    from .test_conversation import Speaker, scripted
+
+    ui = NavyaApp(
+        root,
+        base_dir=tmp_path,
+        ai_status=lambda: "x",
+        confirm=lambda _t, _m: True,
+        listen=scripted("Create a file named b.txt with text: hi", "maybe", "goodbye"),
+        speaker=lambda _t: Speaker(),
+    )
+    ui.live_check.invoke()
+    ui.conversation.set(True)
+    ui.speak_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Conversation ended"))
+    assert not (tmp_path / "data" / "workspace" / "b.txt").exists()
+    ui.close()
+
+
+def test_conversation_mode_dialog_wins_over_slow_voice(root, tmp_path: Path) -> None:
+    import threading
+
+    from navya.ui.app import NavyaApp
+
+    from .test_conversation import Speaker
+
+    gate = threading.Event()
+    calls = iter(["Create a file named c.txt with text: hi", None, "goodbye"])
+
+    def listen() -> str:
+        item = next(calls)
+        if item is None:
+            gate.wait(5)
+            return "no"
+        return item
+
+    ui = NavyaApp(
+        root,
+        base_dir=tmp_path,
+        ai_status=lambda: "x",
+        confirm=lambda _t, _m: True,
+        approval_dialog=lambda _r: True,
+        listen=listen,
+        speaker=lambda _t: Speaker(),
+    )
+    ui.live_check.invoke()
+    ui.conversation.set(True)
+    ui.speak_button.invoke()
+    try:
+        pump(root, lambda: (tmp_path / "data" / "workspace" / "c.txt").exists(), limit=5.0)
+    finally:
+        gate.set()
+    pump(root, lambda: ui.status.get().startswith("Conversation ended"))
+    ui.close()
+
+
+def test_conversation_mode_silence_lets_dialog_approve(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+    from navya.voice import VoiceError
+
+    from .test_conversation import Speaker, scripted
+
+    ui = NavyaApp(
+        root,
+        base_dir=tmp_path,
+        ai_status=lambda: "x",
+        confirm=lambda _t, _m: True,
+        approval_dialog=lambda _r: True,
+        listen=scripted("Create a file named d.txt with text: hi", VoiceError("quiet"), "goodbye"),
+        speaker=lambda _t: Speaker(),
+    )
+    ui.live_check.invoke()
+    ui.conversation.set(True)
+    ui.speak_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Conversation ended"))
+    assert (tmp_path / "data" / "workspace" / "d.txt").read_text() == "hi"
+    ui.close()

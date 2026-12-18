@@ -195,3 +195,14 @@ def test_real_nemotron_vision_returns_box_for_synthetic_icon() -> None:
     cx = (norm_box[0] + norm_box[2]) / 2 * 0.6
     cy = (norm_box[1] + norm_box[3]) / 2 * 0.4
     assert 380 <= cx <= 560 and 220 <= cy <= 380, f"unexpected center ({cx}, {cy}) from {norm_box}"
+
+
+def test_click_icon_refuses_if_the_window_moved_after_locating() -> None:
+    service, backend, clicked = _make_service()
+    service.grant_app("Untitled - Writer")
+    service.find_icon("Untitled - Writer", "Save icon", FakeBoxVision({"found": True, "box": [200, 100, 400, 300]}))
+    backend.capture_window = lambda _h: (  # type: ignore[attr-defined]
+        Image.new("RGB", (400, 300), "white"), (300, 50, 700, 350))  # dragged 200 px right
+    with pytest.raises(DesktopAccessError, match="moved"):
+        service.click_icon("Untitled - Writer", "Save icon")
+    assert clicked == []

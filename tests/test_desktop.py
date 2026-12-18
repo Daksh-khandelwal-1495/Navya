@@ -274,3 +274,16 @@ def test_inspect_stops_waiting_at_change_budget_if_unchanged() -> None:
     controls = service.inspect_window("Untitled - Notepad")
     assert controls == [{"name": "Text editor", "control_type": "Edit"}]
     assert now[0] >= 0.15
+
+
+def test_a_hung_accessibility_call_does_not_block_later_ones(monkeypatch) -> None:
+    import threading
+
+    from navya.tools import desktop
+
+    monkeypatch.setattr(desktop, "_UIA_TIMEOUT", 0.2)
+    release = threading.Event()
+    with pytest.raises(DesktopAccessError, match="stopped responding"):
+        desktop.PywinautoBackend._uia_call(lambda: release.wait(5))
+    assert desktop.PywinautoBackend._uia_call(lambda: "next call works") == "next call works"
+    release.set()

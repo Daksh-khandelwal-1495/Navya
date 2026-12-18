@@ -373,3 +373,23 @@ def test_click_by_text_reads_the_screen_with_private_windows_blacked_out(monkeyp
     monkeypatch.setattr(ocr, "windows_ocr_words", lambda image: [] if image == "img" else 1 / 0)
     desktop._find_text_on_screen(SimpleNamespace(left=1, top=2, right=30, bottom=40), "OK")
     assert captured == [(1, 2, 30, 40)]
+
+
+def test_keystrokes_are_paced_so_windows_11_apps_do_not_garble_them(monkeypatch) -> None:
+    from navya.tools import desktop
+
+    seen: dict[str, object] = {}
+
+    class Field:
+        element_info = type("Info", (), {"element": type("E", (), {"CurrentIsPassword": False})()})()
+
+        def set_focus(self) -> None:
+            pass
+
+        def type_keys(self, keys: str, **kwargs: object) -> None:
+            seen.update(kwargs)
+
+    backend = desktop.PywinautoBackend()
+    monkeypatch.setattr(backend, "_control", lambda handle, name: Field())
+    backend.type_text(1, "Text editor", "abc def")
+    assert float(seen["pause"]) >= 0.02  # type: ignore[arg-type]  # 0.01 garbled 1 in 3 in Notepad

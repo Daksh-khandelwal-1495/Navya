@@ -209,6 +209,9 @@ _UIA_TIMEOUT = 20.0  # seconds; an app that stops responding must not freeze Nav
 # A click whose app is still busy after this long was delivered: usually the app is showing a
 # modal dialog, and UI Automation's "invoke" only returns once that dialog closes.
 _UIA_BUSY_AFTER = 2.0
+# Seconds between keystrokes. pywinauto's default (0.01) garbled 3 of 9 phrases in Windows 11
+# Notepad ("abc def ghi" -> "abc eef iii"); 0.02 and up typed 9 of 9 exactly.
+_TYPE_PAUSE = 0.03
 
 
 def _uia_executor() -> ThreadPoolExecutor:
@@ -408,7 +411,10 @@ class PywinautoBackend:
             if target.element_info.element.CurrentIsPassword:
                 raise DesktopAccessError("Refusing to type into a password field.")
             target.set_focus()
-            target.type_keys(escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True)
+            target.type_keys(
+                escape_keys(text), with_spaces=True, with_tabs=True, with_newlines=True,
+                pause=_TYPE_PAUSE,
+            )
 
         self._uia_call(run)
 

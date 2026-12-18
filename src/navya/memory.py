@@ -25,7 +25,10 @@ _STOP = frozenset(
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[\w']+", text.casefold()) if w not in _STOP}
+    """Content words, possessives folded ("manager's" -> "manager")."""
+
+    words = (w.removesuffix("'s") for w in re.findall(r"[\w']+", text.casefold().replace("\u2019", "'")))
+    return {w for w in words if w and w not in _STOP}
 
 
 class MemoryStore:
@@ -74,6 +77,21 @@ class MemoryStore:
         scored = [(len(wanted & _words(m)), n, m) for n, m in enumerate(items)]
         hits = [m for score, _n, m in sorted(scored, key=lambda t: (-t[0], -t[1])) if score]
         return {"memories": hits[:20]}
+
+    def about_my(self, goal: str) -> list[str]:
+        """Memories about something the goal calls "my ..." (e.g. "my manager's name").
+
+        Tight on purpose: only the word right after "my" is matched, so incidental words in a
+        request never pull unrelated memories into what the model sees.
+        """
+
+        subjects = {
+            word.casefold().removesuffix("'s").removesuffix("\u2019s")
+            for word in re.findall(r"\bmy\s+([\w'\u2019]+)", goal, re.IGNORECASE)
+        } - _STOP
+        if not subjects:
+            return []
+        return [m for m in self._load() if subjects & _words(m)][-10:]
 
     def forget(self, text: str) -> dict[str, Any]:
         needle = " ".join(text.split()).casefold()

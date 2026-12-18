@@ -135,6 +135,7 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     folder.mkdir(parents=True)
     (folder / "skill.toml").write_text(QUICK_NOTE_SKILL, encoding="utf-8")
     controller.skill_packs = [load_pack(folder, set(registry.names()))]
+    controller.memory = env.memory  # type: ignore[attr-defined]
     return controller, tool_infos(registry), env
 
 

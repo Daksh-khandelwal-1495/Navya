@@ -105,3 +105,39 @@ def test_the_memory_command_lists_forgets_and_clears(tmp_path: Path, monkeypatch
     assert store.recall("")["memories"] == ["my train leaves at 8:15"]
     CliRunner().invoke(app, ["memory", "--clear"], input="y\n")
     assert store.recall("")["memories"] == []
+
+
+@pytest.mark.parametrize("goal, found", [
+    ("Type my manager's name into the Writer window", ["my manager is Priya"]),
+    ("Email my Manager about lunch", ["my manager is Priya"]),
+    ("Open my workspace folder", []),
+    ("open the train timetable", []),          # no "my": nothing is pulled in
+    ("what files are in my workspace", []),
+])
+def test_memories_about_what_the_user_calls_mine(tmp_path: Path, goal: str, found: list[str]) -> None:
+    store = MemoryStore(tmp_path / "memory.json")
+    store.remember("my manager is Priya")
+    store.remember("my train leaves at 8:15")
+    assert store.about_my(goal) == found
+
+
+def test_the_harness_shows_matching_memories_before_the_first_turn(tmp_path: Path) -> None:
+    import json
+
+    from navya.agent import Agent
+    from navya.evals.runner import build
+
+    seen: list[str] = []
+
+    class Model:
+        def complete(self, system: str, user: str, schema: dict | None = None) -> str:
+            seen.append(user)
+            return json.dumps({"done": True, "answer": "ok", "steps": []})
+
+    controller, infos, env = build(tmp_path)
+    env.memory.remember("my manager is Priya")
+    Agent(Model(), controller, infos).run("Type my manager's name into the Writer window")
+    assert "my manager is Priya" in seen[0]
+    seen.clear()
+    Agent(Model(), controller, infos).run("Open my workspace folder in File Explorer")
+    assert "Priya" not in seen[0] and "train" not in seen[0]

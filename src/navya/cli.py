@@ -144,7 +144,8 @@ def build_controller(
         registry, ScreenshotService(settings.data_dir / "screenshots", capture_image=capture_private_safe)
     )
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
-    register_memory_tools(registry, MemoryStore(settings.data_dir / "memory.json"))
+    memory_store = MemoryStore(settings.data_dir / "memory.json")
+    register_memory_tools(registry, memory_store)
     allowed_external: frozenset[str] = frozenset()
     if self_messaging_enabled():
         register_messaging_tool(
@@ -180,6 +181,7 @@ def build_controller(
         skill_packs=packs,
     )
     controller.task_end_hooks.append(desktop.clear_grants)
+    controller.memory = memory_store  # type: ignore[attr-defined]  # matched facts for "my ..."
     return controller
 
 

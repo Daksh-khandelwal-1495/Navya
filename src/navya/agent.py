@@ -492,6 +492,13 @@ class Agent:
                 execute([ToolCall(name=name, arguments=arguments, expected_outcome="Observe.")],
                         "harness")
 
+        store = getattr(self.controller, "memory", None)
+        if store is not None and "memory" not in skill.name.split("+"):
+            mine = store.about_my(goal)
+            if mine:
+                # Only facts about what the request calls "my ..."; nothing else is shown.
+                subjects = re.findall(r"\bmy\s+([\w']+)", goal, re.IGNORECASE)
+                look("memory.recall", {"query": " ".join(subjects)})
         if skill.name.split("+")[0] == "files":
             look("workspace.list_files", {})
         if _DEICTIC.search(goal):

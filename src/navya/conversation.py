@@ -96,10 +96,16 @@ class Conversation:
 def spoken_summary(request: ApprovalRequest) -> str:
     """A short sentence describing what needs approval, without JSON."""
 
+    def say(value: Any) -> str:
+        if isinstance(value, list):
+            return " then ".join(str(v)[:60] for v in value[:10])
+        return str(value)[:60]
+
     def step(tool: str, arguments: dict[str, Any]) -> str:
         verb = tool.split(".")[-1].replace("_", " ")
-        values = [str(v)[:60] for k, v in arguments.items() if k != "window_title"]
-        return " ".join([verb, *values]).strip()
+        values = [say(v) for k, v in arguments.items() if k != "window_title"]
+        where = str(arguments.get("window_title") or "")[:60]
+        return " ".join([verb, *values, *(["in", where] if where else [])]).strip()
 
     try:
         target = json.loads(request.target)

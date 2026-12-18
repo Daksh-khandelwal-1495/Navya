@@ -226,3 +226,18 @@ def test_talk_live_asks_approvals_by_voice(tmp_path, monkeypatch) -> None:
 def test_navyas_own_prompt_can_never_approve_a_send(heard: list[str], approved: bool) -> None:
     approve = voice_approver(listen=scripted(*heard), speak=lambda t: Speaker())
     assert approve(request("messaging.whatsapp_to_self", '{"text": "hi"}', "external_side_effect")) is approved
+
+
+def test_spoken_approvals_name_the_window_and_read_key_lists_naturally() -> None:
+    target = '{"window_title": "Untitled - Writer", "keys": ["Ctrl+A", "Delete"]}'
+    said = spoken_summary(request("desktop.press_keys", target, "interactive"))
+    assert said == "Navya wants to press keys Ctrl+A then Delete in Untitled - Writer."
+
+
+def test_spoken_batches_name_each_window() -> None:
+    target = ('[{"tool": "desktop.click", "arguments": {"window_title": "Calculator", '
+              '"control_name": "Equals"}}, {"tool": "desktop.scroll", "arguments": '
+              '{"window_title": "Shop", "direction": "down", "amount": 3}}]')
+    said = spoken_summary(request("batch", target, "interactive"))
+    assert said == ("Navya wants to run 2 steps: click Equals in Calculator, "
+                    "scroll down 3 in Shop.")

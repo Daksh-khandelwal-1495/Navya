@@ -124,3 +124,26 @@ def test_grants_end_with_the_task(tmp_path) -> None:
             controller.registry.validate_arguments(
                 "desktop.type_text",
                 {"window_title": "Untitled - Writer", "control_name": "Document", "text": "x"}))
+
+
+def test_typed_text_is_read_back_and_verified() -> None:
+    service, _backend = desk()
+    service.grant_app("Untitled - Writer")
+    result = service.type_text("Untitled - Writer", "Document", "hello there")
+    assert result["verified"] is True
+
+
+def test_dropped_characters_are_reported_not_claimed() -> None:
+    service, backend = desk()
+    service.grant_app("Untitled - Writer")
+    backend.drop_every = 4  # the app loses every fourth character
+    with pytest.raises(DesktopAccessError, match="did not come out exactly"):
+        service.type_text("Untitled - Writer", "Document", "hello there")
+
+
+def test_unreadable_fields_are_reported_as_unverified() -> None:
+    service, backend = desk()
+    service.grant_app("Untitled - Writer")
+    backend.readable = False
+    result = service.type_text("Untitled - Writer", "Document", "hello")
+    assert result["verified"] is False

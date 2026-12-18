@@ -59,6 +59,8 @@ class FakeDesktop:
         self.highlighted: list[tuple[int, int, int, int]] = []
         self.typed: list[tuple[int, str, str]] = []
         self.closed: list[int] = []
+        self.drop_every = 0  # simulate an app losing every n-th typed character
+        self.readable = True
         if extra_apps:
             self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
             self.add_window(800, "Google Chrome", "chrome.exe", [("Address and search bar", "Edit")])
@@ -118,6 +120,15 @@ class FakeDesktop:
         from PIL import Image
 
         return Image.new("RGB", (400, 300), "white"), (0, 0, 400, 300)
+
+    def read_text(self, handle: int, control_name: str) -> str | None:
+        if not self.readable:
+            return None
+        if handle == 500 and control_name == "Document":
+            return self.writer_text
+        if handle == _NOTEPAD and control_name == "Text editor":
+            return self.notepad_text
+        return None
 
     def close_window(self, handle: int) -> None:
         self.closed.append(handle)
@@ -202,6 +213,8 @@ class FakeDesktop:
             self.notepad_text += text
             return
         if handle == 500 and control_name == "Document":
+            if self.drop_every:
+                text = "".join(c for i, c in enumerate(text, 1) if i % self.drop_every)
             self.writer_text += text
             return
         if handle == 700:

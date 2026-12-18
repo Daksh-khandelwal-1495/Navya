@@ -269,6 +269,22 @@ class PywinautoBackend:
     def close_window(self, handle: int) -> None:
         self._uia_call(lambda: self._window(handle).wrapper_object().close())
 
+    def read_text(self, handle: int, control_name: str) -> str | None:
+        """Current text of a field (UIA Value, then Text pattern); None if unreadable."""
+
+        def run() -> str | None:
+            target = self._control(handle, control_name)
+            readers = (lambda: target.iface_value.CurrentValue,
+                       lambda: target.iface_text.DocumentRange.GetText(-1))
+            for read in readers:
+                try:
+                    return str(read())
+                except Exception:  # noqa: BLE001, S112 - try the next pattern
+                    continue
+            return None
+
+        return cast(str | None, self._uia_call(run))
+
     def type_text(self, handle: int, control_name: str, text: str) -> None:
         def run() -> None:
             target = self._control(handle, control_name)
@@ -681,9 +697,32 @@ class DesktopService:
         handle = self._check_target(window_title)
         if _CREDENTIAL_WORDS.search(control_name):
             raise DesktopAccessError("Refusing to type into a credential field.")
+        before = self._read_field(handle, control_name)
         self._backend.type_text(handle, control_name, text)
         self._pending_change.add(handle)
-        return {"typed_into": control_name, "characters": len(text)}
+        # Read the field back: keystrokes can be dropped or repeated by some apps.
+        after = before
+        for _ in range(5):
+            after = self._read_field(handle, control_name)
+            if after is not None and after.count(text) > (before or "").count(text):
+                return {"typed_into": control_name, "characters": len(text), "verified": True}
+            self._sleep(0.1)
+        if after is None:
+            return {"typed_into": control_name, "characters": len(text), "verified": False}
+        raise DesktopAccessError(
+            f"Typed into {control_name}, but the text did not come out exactly (the field ends "
+            f"with {after[-60:]!r}). Check the window before trying again."
+        )
+
+    def _read_field(self, handle: int, control_name: str) -> str | None:
+        reader = getattr(self._backend, "read_text", None)
+        if reader is None:
+            return None
+        try:
+            value = reader(handle, control_name)
+        except Exception:  # noqa: BLE001 - an unreadable field means "not verified"
+            return None
+        return None if value is None else str(value)
 
 
 class OpenAppArguments(BaseModel):

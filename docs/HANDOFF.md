@@ -97,7 +97,7 @@ possible, update docs, commit and push.
 
 ### 5.5 Reliability items (remaining: Anthropic key, To Do / Calendar)
 - **DONE:** Window tests share one Tk interpreter (`6643858`); `PywinautoBackend` UIA COM calls run on one persistent STA thread (`69fc21c`) and resolve controls via `descendants()` fallback.
-- **DONE:** `quick-note` recipe clicks `Add New Tab` on Windows 11 Notepad before checking `Untitled - Notepad` and typing (verified on real Windows 11 Notepad; note: `pywinauto` `type_keys` can still occasionally drop/repeat characters in Windows 11 Notepad).
+- **DONE:** `quick-note` recipe clicks `Add New Tab` on Windows 11 Notepad before checking `Untitled - Notepad` and typing (verified on real Windows 11 Notepad; note: `pywinauto` `type_keys` can still occasionally drop/repeat characters in Windows 11 Notepad; since 2026-12-18 `type_text` reads the field back and reports a mismatch instead of claiming success, verified on a real test window).
 - Anthropic cloud adapter has never run against the real service (no key).
 - Microsoft To Do exposes no controls (needs click-by-text or vision); Calendar not tried.
 

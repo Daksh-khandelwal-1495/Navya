@@ -60,15 +60,18 @@ class FakeDesktop:
         self.typed: list[tuple[int, str, str]] = []
         self.closed: list[int] = []
         self.drop_every = 0  # simulate an app losing every n-th typed character
+        self.readable = True
         self.screen_lines: dict[int, list[str]] = {}  # what local OCR would read per window
         self.screen_reads: list[int] = []
-        self.readable = True
         if extra_apps:
             self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
             self.add_window(800, "Google Chrome", "chrome.exe", [("Address and search bar", "Edit")])
             self.add_window(950, "Navya", "python.exe", [("Approve once", "Button")])
             self.add_window(600, "Vault - 1Password", "1Password.exe",
                             [("Master password", "Edit"), ("hunter2", "Text")])
+            # A custom-drawn app: no useful accessibility controls, text only on screen.
+            self.add_window(620, "Shop Checkout", "shop.exe", [("Close", "Button")])
+            self.screen_lines[620] = ["Order total 42 dollars", "Pay now"]
             self.add_window(500, "Untitled - Writer", "writer.exe", [
                 ("Document", "Edit"), ("Bold", "Button"), ("Save", "Button"),
                 ("Meeting notes: launch moved to Friday", "Text"),

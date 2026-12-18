@@ -8,8 +8,8 @@ from navya.tools.desktop import DesktopService
 
 def todo_desk() -> tuple[DesktopService, FakeDesktop]:
     backend = FakeDesktop(extra_apps=True)
-    backend.add_window(600, "Microsoft To Do", "todo.exe", [("", "Pane"), ("Minimize", "Button")])
-    backend.screen_lines[600] = ["My Day", "Buy milk", "Add a task"]
+    backend.add_window(610, "Microsoft To Do", "todo.exe", [("", "Pane"), ("Minimize", "Button")])
+    backend.screen_lines[610] = ["My Day", "Buy milk", "Add a task"]
     service = DesktopService(backend, is_admin=lambda: False, wait_seconds=0)
     service.grant_app("Microsoft To Do")
     return service, backend
@@ -24,7 +24,7 @@ def test_a_window_without_useful_controls_is_read_by_screen_text() -> None:
 def test_screen_text_that_appeared_since_the_last_look_is_marked_new() -> None:
     service, backend = todo_desk()
     service.inspect_window("Microsoft To Do")
-    backend.screen_lines[600] = ["My Day", "Buy milk", "Call the bank", "Add a task"]
+    backend.screen_lines[610] = ["My Day", "Buy milk", "Call the bank", "Add a task"]
     controls = service.inspect_window("Microsoft To Do")
     assert {"name": "Call the bank", "control_type": "Text (screen, new)"} in controls
     assert {"name": "Buy milk", "control_type": "Text (screen)"} in controls

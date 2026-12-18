@@ -115,13 +115,13 @@ def parse_when(phrase: str, now: datetime) -> tuple[datetime, Rule]:
     return min(future), {"repeat": "once", "phrase": at.group(0)}
 
 
-def _time_of_day(moment: datetime) -> str:
-    hour = moment.hour % 12 or 12
-    return f"{hour}:{moment.minute:02d} {'am' if moment.hour < 12 else 'pm'}"
+def time_of_day(when: datetime) -> str:
+    hour = when.hour % 12 or 12
+    return f"{hour}:{when.minute:02d} {'am' if when.hour < 12 else 'pm'}"
 
 
-def _moment(moment: datetime) -> str:
-    return f"{moment:%a} {moment.day} {moment:%b} {_time_of_day(moment)}"
+def moment(when: datetime) -> str:
+    return f"{when:%a} {when.day} {when:%b} {time_of_day(when)}"
 
 
 def describe(item: dict[str, Any]) -> str:
@@ -130,12 +130,26 @@ def describe(item: dict[str, Any]) -> str:
     rule, when = item["rule"], datetime.fromisoformat(item["next_run"])
     head = f"{item['kind']} '{item['text']}'"
     if rule["repeat"] == "once":
-        return f"{head} at {_moment(when)}"
+        return f"{head} at {moment(when)}"
     every = {"daily": "every day", "weekdays": "every weekday"}.get(
         rule["repeat"], f"every {_DAYS[rule.get('weekday', 0)].capitalize()}"
     )
-    at = _time_of_day(when.replace(hour=rule["hour"], minute=rule["minute"]))
-    return f"{head} {every} at {at} (next {_moment(when)})"
+    at = time_of_day(when.replace(hour=rule["hour"], minute=rule["minute"]))
+    return f"{head} {every} at {at} (next {moment(when)})"
+
+
+def brief(item: dict[str, Any]) -> str:
+    """Short form for narrow lists: 'Fri 5:00 pm · call the bank', 'Weekdays 9:00 am · ...'."""
+
+    rule, when = item["rule"], datetime.fromisoformat(item["next_run"])
+    if rule["repeat"] == "once":
+        head = f"{when:%a} {time_of_day(when)}"
+    else:
+        days = {"daily": "Daily", "weekdays": "Weekdays"}.get(
+            rule["repeat"], f"{_DAYS[rule.get('weekday', 0)].capitalize()}s"
+        )
+        head = f"{days} {time_of_day(when)}"
+    return f"{head} · {item['text']}"
 
 
 class ScheduleStore:

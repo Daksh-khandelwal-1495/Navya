@@ -563,6 +563,114 @@ def make_model(kind: str, infos: list[ToolInfo]) -> Model:
     raise typer.BadParameter("Model must be ollama, cloud or nvidia.")
 
 
+def run_routine(goal: str, model: str = "auto", base_dir: Path | None = None) -> str:
+    """Run a scheduled routine unattended and read-only; say what it found."""
+
+    from navya.scheduler import read_only, routine_report
+
+    controller = read_only(build_controller(base_dir))
+    infos = [t for t in tool_infos(controller.registry) if t.name != "system.echo"]
+    outcome = Agent(make_model(model, infos), controller, infos).run(goal)
+    settings = controller.settings
+    TaskHistory(settings.data_dir / "history.db", settings.history_retention_days).record(
+        outcome.plan, outcome.as_result()
+    )
+    return routine_report(outcome)
+
+
+@app.command()
+def schedule(
+    remind: str = typer.Option("", "--remind", help="Add a reminder with this text."),
+    routine: str = typer.Option("", "--routine", help="Add a read-only routine (a task)."),
+    when: str = typer.Option("", "--when", help="e.g. 'at 5 pm', 'in 10 minutes', "
+                             "'every weekday at 9'."),
+    cancel: str = typer.Option("", "--cancel", help="Cancel items containing this text."),
+) -> None:
+    """Show, add or cancel reminders and routines (kept only on this PC)."""
+
+    from datetime import datetime
+
+    from navya.schedule import ScheduleError, ScheduleStore, describe
+
+    store = ScheduleStore(Settings.default().data_dir / "schedule.json")
+    if cancel:
+        console.print(f"cancelled {store.cancel(cancel)}", markup=False)
+        return
+    if remind or routine:
+        if not when:
+            raise typer.BadParameter("Say when with --when, e.g. --when 'at 5 pm'.")
+        try:
+            item = store.add("reminder" if remind else "routine", remind or routine, when,
+                             datetime.now().astimezone())
+        except ScheduleError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        console.print(f"scheduled {describe(item)}", markup=False)
+        console.print("Reminders pop up while the Navya window or 'navya scheduler' is running.",
+                      markup=False)
+        return
+    items = store.items()
+    if not items:
+        console.print("Nothing is scheduled. Say 'remind me at 5 to ...' in a task.", markup=False)
+    for item in items:
+        console.print(f"- {describe(item)}", markup=False)
+
+
+@app.command()
+def scheduler(
+    model: str = typer.Option("auto", "--model", help="Brain for routines: auto, ollama, nvidia."),
+    speak_out: bool = typer.Option(False, "--speak", help="Also say reminders aloud."),
+) -> None:
+    """Keep reminders and routines running without the window (Ctrl+C to stop)."""
+
+    import queue
+    import threading
+    import tkinter as tk
+
+    from navya.schedule import ScheduleStore
+    from navya.scheduler import Scheduler, SchedulerLock
+    from navya.speech import speak
+    from navya.ui.app import apply_theme
+    from navya.ui.notice import Notice
+
+    settings = Settings.default()
+    lock = SchedulerLock(settings.data_dir / "scheduler.lock")
+    if not lock.acquire():
+        console.print("Another Navya (the window or a scheduler) is already handling reminders.",
+                      markup=False)
+        raise typer.Exit(code=1)
+    root = tk.Tk()
+    root.withdraw()
+    apply_theme(root)
+    events: queue.Queue[tuple[str, str, dict[str, Any]]] = queue.Queue()
+    work = Scheduler(ScheduleStore(settings.data_dir / "schedule.json"),
+                     lambda title, message, item: events.put((title, message, item)),
+                     lambda goal: run_routine(goal, model))
+
+    def show() -> None:
+        while not events.empty():
+            title, message, item = events.get_nowait()
+            console.print(f"{title}: {message}", markup=False)
+            snooze = (lambda i=item: work.snooze(i)) if title == "Reminder" else None
+            Notice(root, title, message, on_snooze=snooze)
+            if speak_out:
+                speak(f"{title}. {message}")
+        root.after(200, show)
+
+    def tick() -> None:
+        threading.Thread(target=work.tick, daemon=True).start()
+        root.after(20_000, tick)
+
+    console.print("Navya scheduler running; reminders pop up here. Ctrl+C to stop.", markup=False)
+    root.after(200, show)
+    root.after(500, tick)
+    try:
+        root.mainloop()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        lock.release()
+
+
 @app.command()
 def agent(
     goal: Annotated[str, typer.Argument(help="The task for the AI agent.")],

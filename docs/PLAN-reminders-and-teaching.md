@@ -33,7 +33,7 @@ are spoken if spoken replies are on); routines run a read-only task and show its
 - [x] `ScheduleStore` (JSON, `data/schedule.json`): add, list, cancel, due(now),
       mark_ran(id, now) which computes the next run. Bounded (100 items, 300 chars each);
       a corrupt file never crashes Navya.
-- [ ] Missed runs while Navya was closed: a reminder fires once, late, marked "(missed, was
+- [x] Missed runs while Navya was closed: a reminder fires once, late, marked "(missed, was
       due 5:00 pm)"; a routine is not run late, it is rescheduled and the miss is reported.
 
 ### 7.2 Tools, skill and goal binding
@@ -47,22 +47,24 @@ are spoken if spoken replies are on); routines run a read-only task and show its
       "schedule a routine to send ..." that must not create anything.
 
 ### 7.3 Scheduler and read-only routines
-- [ ] `Scheduler(store, clock, notify, run_routine)` with `tick(now)`: fires due reminders,
+- [x] `Scheduler(store, clock, notify, run_routine)` with `tick(now)`: fires due reminders,
       runs due routines, records results; never runs two routines at once.
-- [ ] Routines run with a controller in **dry run with an approver that always declines**:
+- [x] Routines run with a controller in **dry run with an approver that always declines**:
       read-only steps run, anything that would change something is skipped and reported.
-- [ ] Notifications: a small topmost Navya popup in the corner (Tk, no new dependency),
+- [x] Notifications: a small topmost Navya popup in the corner (Tk, no new dependency),
       plus speech when spoken replies are on. Popup has "Done" and "Snooze 10 min".
-- [ ] `navya schedule` command lists/cancels; `navya scheduler` runs the loop headless
+- [x] `navya schedule` command lists/cancels; `navya scheduler` runs the loop headless
       (for when the window is not open). Optional later: `navya scheduler --startup` adds a
       Startup-folder shortcut only when the user runs it.
 
 ### 7.4 Window, evals and real check
-- [ ] Window sidebar "Scheduled" list with Cancel; the window ticks the scheduler every
+- [x] Window sidebar "Scheduled" list with Cancel; the window ticks the scheduler every
       20 s while open; routine answers appear in the log and history.
 - [ ] Full eval on Nemotron and the local model.
-- [ ] Real check: a reminder one minute ahead pops up on screen (screenshot), Snooze works,
+- [x] Real check: a reminder one minute ahead pops up on screen (screenshot), Snooze works,
       a routine "every day at <now+1 min>, what files are in my workspace" runs read-only.
+      Done 2026-12-18: `navya scheduler` showed the reminder 6 s after it was due, Snooze moved
+      it 10 minutes; on Nemotron a reading routine answered, a writing routine was refused.
 
 ---
 

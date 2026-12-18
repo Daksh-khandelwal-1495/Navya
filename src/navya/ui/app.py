@@ -18,12 +18,15 @@ from navya.approvals import ApprovalRequest
 from navya.config import Settings
 from navya.history import TaskHistory
 from navya.memory import MemoryStore
+from navya.schedule import ScheduleStore, brief, describe
+from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
+from navya.ui.notice import Notice
+from navya.ui.palette import ACCENT, BAD, BG, CARD, MUTED, OK, SURFACE, TEXT, WARN
+from navya.ui.palette import dark_title_bar as _dark_title_bar
 from navya.ui.session import MODES, UiSession, default_mode
 from navya.voice import listen_once
 
-BG, SURFACE, CARD, TEXT, MUTED = "#1c1c1c", "#232323", "#2b2b2b", "#f3f3f3", "#9d9d9d"
-ACCENT, OK, WARN, BAD = "#57c8ff", "#6ccb5f", "#fce100", "#ff99a4"
 FONT = "Segoe UI"
 MODE_LABELS = ("Simple", "Local AI", "Cloud AI")
 EXAMPLES = (
@@ -109,19 +112,6 @@ def apply_theme(root: tk.Misc) -> bool:
     return False
 
 
-def _dark_title_bar(window: tk.Misc) -> None:
-    if sys.platform != "win32":
-        return
-    import ctypes
-
-    window.update_idletasks()
-    hwnd = ctypes.windll.user32.GetParent(window.winfo_id())  # type: ignore[attr-defined,unused-ignore]
-    value = ctypes.c_int(1)
-    ctypes.windll.dwmapi.DwmSetWindowAttribute(  # type: ignore[attr-defined,unused-ignore]
-        hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
-    )
-
-
 class NavyaApp:
     """All widgets live on the Tk thread; work runs on one background thread."""
 
@@ -135,6 +125,8 @@ class NavyaApp:
         ai_status: Callable[[], str] = default_ai_status,
         speaker: Callable[[str], Any] = speak,
         hotkey: str | None = None,
+        routine_runner: Callable[[str], str] | None = None,
+        schedule_every_ms: int = 20_000,
     ) -> None:
         self.speaker = speaker
         self.root = root
@@ -152,6 +144,17 @@ class NavyaApp:
             settings.data_dir / "history.db", settings.history_retention_days
         )
         self._memory = MemoryStore(settings.data_dir / "memory.json")
+        self._schedule = ScheduleStore(settings.data_dir / "schedule.json")
+        self._schedule_lock = SchedulerLock(settings.data_dir / "scheduler.lock")
+        self._schedule_every_ms = schedule_every_ms
+        self._schedule_job: str | None = None
+        self._routine_runner = routine_runner or self._default_routine_runner(base_dir)
+        self.scheduler = Scheduler(
+            self._schedule,
+            lambda title, message, item: self._events.put(("notice", (title, message, item))),
+            self._routine_runner,
+        )
+        self.notices: list[Notice] = []
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
@@ -161,6 +164,7 @@ class NavyaApp:
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self._build()
         self._refresh_history()
+        self._schedule_job = self.root.after(1500, self._schedule_loop)
         threading.Thread(
             target=lambda: self._events.put(("ai", ai_status())), daemon=True
         ).start()
@@ -180,7 +184,55 @@ class NavyaApp:
     def close(self) -> None:
         if self._hotkey is not None:
             self._hotkey.stop()
+        if self._schedule_job is not None:
+            self.root.after_cancel(self._schedule_job)
+            self._schedule_job = None
+        self._schedule_lock.release()
         self.overlay.destroy()
+
+    # ----- reminders and routines ---------------------------------------
+    @staticmethod
+    def _default_routine_runner(base_dir: Path | None) -> Callable[[str], str]:
+        def run(goal: str) -> str:
+            from navya import cli
+
+            return cli.run_routine(goal, "auto", base_dir)
+
+        return run
+
+    def check_schedule(self) -> None:
+        """Fire what is due, on a worker thread so a routine never freezes the window."""
+
+        if not self._schedule_lock.acquire():
+            self.status.set("Another Navya is handling reminders.")
+            return
+        threading.Thread(target=self.scheduler.tick, daemon=True).start()
+
+    def _schedule_loop(self) -> None:
+        if not self.root.winfo_exists():
+            return
+        self.check_schedule()
+        self._schedule_job = self.root.after(self._schedule_every_ms, self._schedule_loop)
+
+    def _show_notice(self, title: str, message: str, item: dict[str, Any]) -> None:
+        snooze = None
+        if title == "Reminder":
+            def snooze() -> None:
+                self.scheduler.snooze(item, 10)
+                self._refresh_schedule()
+
+        def closed(n: Notice) -> None:
+            if n in self.notices:
+                self.notices.remove(n)
+
+        notice = Notice(self.root, title, message, on_snooze=snooze, on_close=closed)
+        self.notices.append(notice)
+        self._write(f"{title}: {message}", "info")
+        if self.speak_replies.get():
+            self.speaker(f"{title}. {message}")
+        self._refresh_schedule()
+        if item.get("kind") == "routine":
+            self._refresh_history()
 
     def summon(self) -> None:
         """Bring the window forward and start listening, like a wake shortcut."""
@@ -276,13 +328,26 @@ class NavyaApp:
         self.history.column("goal", width=int(230 * self._scale))
         self.history.pack(fill="both", expand=True, pady=(6, 16))
         self.history.bind("<<TreeviewSelect>>", self._reuse_history)
-        ttk.Label(frame, text="REMEMBERED", style="Section.TLabel").pack(anchor="w")
-        self.memory_list = ttk.Treeview(frame, columns=("fact",), show="", height=3,
+        self.side_tabs = ttk.Notebook(frame)
+        self.side_tabs.pack(fill="x", pady=(0, 16))
+        remembered = ttk.Frame(self.side_tabs, padding=(0, 6, 0, 0))
+        scheduled = ttk.Frame(self.side_tabs, padding=(0, 6, 0, 0))
+        self.side_tabs.add(remembered, text="Remembered")
+        self.side_tabs.add(scheduled, text="Scheduled")
+        self.memory_list = ttk.Treeview(remembered, columns=("fact",), show="", height=3,
                                         selectmode="browse")
         self.memory_list.column("fact", width=int(258 * self._scale))
-        self.memory_list.pack(fill="x", pady=(6, 4))
-        self.forget_button = ttk.Button(frame, text="Forget selected", command=self._forget_selected)
-        self.forget_button.pack(anchor="e", pady=(0, 16))
+        self.memory_list.pack(fill="x", pady=(0, 4))
+        self.forget_button = ttk.Button(remembered, text="Forget selected",
+                                        command=self._forget_selected)
+        self.forget_button.pack(anchor="e")
+        self.schedule_list = ttk.Treeview(scheduled, columns=("item",), show="", height=3,
+                                          selectmode="browse")
+        self.schedule_list.column("item", width=int(258 * self._scale))
+        self.schedule_list.pack(fill="x", pady=(0, 4))
+        self.cancel_schedule_button = ttk.Button(scheduled, text="Cancel selected",
+                                                 command=self._cancel_selected)
+        self.cancel_schedule_button.pack(anchor="e")
         ttk.Label(frame, text="TRY", style="Section.TLabel").pack(anchor="w")
         self.example_buttons: list[ttk.Button] = []
         for label, goal in EXAMPLES:
@@ -407,6 +472,7 @@ class NavyaApp:
 
     def _refresh_history(self) -> None:
         self._refresh_memory()  # a task may have remembered or forgotten something
+        self._refresh_schedule()  # ... or scheduled or cancelled something
         self.history.delete(*self.history.get_children())
         for row in self._history_store.recent(30):
             icon = STATE_ICON.get(row.state, "•")
@@ -416,6 +482,23 @@ class NavyaApp:
         self.memory_list.delete(*self.memory_list.get_children())
         for fact in reversed(self._memory.all()):
             self.memory_list.insert("", "end", values=(fact,))
+
+    def _refresh_schedule(self) -> None:
+        self.schedule_list.delete(*self.schedule_list.get_children())
+        for item in self._schedule.items():
+            self.schedule_list.insert("", "end", iid=item["id"], values=(brief(item),))
+
+    def _cancel_selected(self) -> None:
+        selected = self.schedule_list.selection()
+        if not selected:
+            return
+        item = next((i for i in self._schedule.items() if i["id"] == selected[0]), None)
+        if item is None:
+            self._refresh_schedule()
+            return
+        if self.confirm("Cancel", f"Navya will cancel the {describe(item)}"):
+            self._schedule.cancel(selected[0])
+            self._refresh_schedule()
 
     def _forget_selected(self) -> None:
         selected = self.memory_list.selection()
@@ -637,6 +720,8 @@ class NavyaApp:
                     self._refresh_history()
                     if self.speak_replies.get():
                         self.speaker(self.session.last_answer or f"Finished: {value.replace('_', ' ')}.")
+                elif kind == "notice":
+                    self._show_notice(*value)
                 elif kind == "summon":
                     self.summon()
                 elif kind == "fill":

@@ -125,3 +125,14 @@ def test_descriptions_are_plain(tmp_path: Path) -> None:
     assert describe(reminder) == "reminder 'call the bank' at Fri 18 Dec 5:00 pm"
     assert describe(routine) == ("routine 'summarise notes.md' every weekday at 9:00 am "
                                  "(next Mon 21 Dec 9:00 am)")
+
+
+def test_brief_form_for_the_sidebar(tmp_path: Path) -> None:
+    from navya.schedule import brief
+
+    store = ScheduleStore(tmp_path / "schedule.json")
+    assert brief(store.add("reminder", "call the bank", "at 5", NOW)) == "Fri 5:00 pm · call the bank"
+    assert brief(store.add("routine", "check notes", "every weekday at 9", NOW)) == (
+        "Weekdays 9:00 am · check notes")
+    assert brief(store.add("routine", "plan week", "every monday at 8", NOW)) == (
+        "Mondays 8:00 am · plan week")

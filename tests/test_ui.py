@@ -467,3 +467,74 @@ def test_window_shows_memories_and_forgets_the_selected_one(root, tmp_path: Path
     assert asked and "my manager is Priya" in asked[0]
     assert store.all() == ["my train leaves at 8:15"]
     assert len(ui.memory_list.get_children()) == 1
+
+
+def test_notice_pops_up_on_screen_and_snoozes(root) -> None:
+    from navya.ui.notice import Notice
+
+    snoozed: list[int] = []
+    first = Notice(root, "Reminder", "call the bank", on_snooze=lambda: snoozed.append(1))
+    second = Notice(root, "Routine: notes", "3 things are due")
+    root.update()
+    assert first.window.attributes("-topmost")
+    assert "call the bank" in first.message.cget("text")
+    screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
+    for notice in (first, second):
+        x, y = notice.window.winfo_x(), notice.window.winfo_y()
+        assert 0 <= x and x + notice.window.winfo_width() <= screen_w
+        assert 0 <= y and y + notice.window.winfo_height() <= screen_h
+    assert second.window.winfo_y() < first.window.winfo_y()  # stacked, not on top of each other
+    assert second.snooze_button is None  # only reminders snooze
+    first.snooze_button.invoke()
+    assert snoozed == [1] and not first.window.winfo_exists()
+    second.done_button.invoke()
+    assert not second.window.winfo_exists()
+
+
+def test_window_fires_due_reminders_and_runs_routines(root, tmp_path: Path) -> None:
+    from datetime import datetime, timedelta
+
+    from navya.schedule import ScheduleStore
+    from navya.ui.app import NavyaApp
+
+    store = ScheduleStore(tmp_path / "data" / "schedule.json")
+    past = datetime.now().astimezone() - timedelta(minutes=2)
+    store.add("reminder", "stretch your legs", "in 1 minute", past)
+    store.add("routine", "what files are in my workspace", "in 1 minute", past)
+    store.add("reminder", "later thing", "in 2 hours", datetime.now().astimezone())
+    spoken: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path, speaker=spoken.append,
+                  routine_runner=lambda goal: f"Answer for {goal}")
+    ui.speak_replies.set(True)
+    assert len(ui.schedule_list.get_children()) == 3
+    ui.check_schedule()
+    pump(root, lambda: len(ui.notices) == 2)
+    log = ui.log.get("1.0", "end")
+    assert "Reminder: stretch your legs" in log
+    assert "Answer for what files are in my workspace" in log
+    assert any("stretch your legs" in s for s in spoken)
+    assert len(ui.schedule_list.get_children()) == 1
+    for notice in list(ui.notices):
+        notice.done_button.invoke()
+    ui.close()
+
+
+def test_scheduled_tab_cancels_after_asking(root, tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from navya.schedule import ScheduleStore
+    from navya.ui.app import NavyaApp
+
+    store = ScheduleStore(tmp_path / "data" / "schedule.json")
+    store.add("reminder", "call the bank", "in 2 hours", datetime.now().astimezone())
+    answers = iter([False, True])
+    ui = NavyaApp(root, base_dir=tmp_path, confirm=lambda _t, _m: next(answers))
+    first = ui.schedule_list.get_children()[0]
+    assert "call the bank" in str(ui.schedule_list.item(first, "values")[0])
+    ui.schedule_list.selection_set(first)
+    ui.cancel_schedule_button.invoke()
+    assert len(store.items()) == 1
+    ui.schedule_list.selection_set(ui.schedule_list.get_children()[0])
+    ui.cancel_schedule_button.invoke()
+    assert store.items() == [] and ui.schedule_list.get_children() == ()
+    ui.close()

@@ -305,7 +305,7 @@ def test_a_click_that_opens_a_modal_dialog_returns_quickly(monkeypatch) -> None:
         def invoke(self) -> None:
             release.wait(5)
 
-    monkeypatch.setattr(backend, "_control", lambda handle, name: Button())
+    monkeypatch.setattr(backend, "_control", lambda handle, name, **_: Button())
     started = time.monotonic()
     backend.click(1, "Show dialog")  # delivered; the app is busy showing the dialog
     assert time.monotonic() - started < 2
@@ -326,7 +326,7 @@ def test_while_a_dialog_blocks_the_app_navya_reads_it_by_screen_text(monkeypatch
         def invoke(self) -> None:
             release.wait(5)
 
-    monkeypatch.setattr(backend, "_control", lambda handle, name: Button())
+    monkeypatch.setattr(backend, "_control", lambda handle, name, **_: Button())
     monkeypatch.setattr(desktop, "_window_pid", lambda handle: 42)  # app and its dialog
     monkeypatch.setattr(desktop, "_win32_windows", lambda: [WindowInfo(9, "Confirm", "app.exe")])
     monkeypatch.setattr(desktop, "_win32_rect", lambda handle: (0, 0, 100, 50))
@@ -390,6 +390,43 @@ def test_keystrokes_are_paced_so_windows_11_apps_do_not_garble_them(monkeypatch)
             seen.update(kwargs)
 
     backend = desktop.PywinautoBackend()
-    monkeypatch.setattr(backend, "_control", lambda handle, name: Field())
+    monkeypatch.setattr(backend, "_control", lambda handle, name, **_: Field())
     backend.type_text(1, "Text editor", "abc def")
     assert float(seen["pause"]) >= 0.02  # type: ignore[arg-type]  # 0.01 garbled 1 in 3 in Notepad
+
+
+def _fake_uia_window(*controls: tuple[str, bool]):
+    from types import SimpleNamespace
+
+    invoked: list[str] = []
+
+    def element(name: str, visible: bool) -> SimpleNamespace:
+        return SimpleNamespace(
+            element_info=SimpleNamespace(name=name, visible=visible),
+            invoke=lambda: invoked.append(name),
+        )
+
+    items = [element(n, v) for n, v in controls]
+    window = SimpleNamespace(wrapper_object=lambda: SimpleNamespace(descendants=lambda: items))
+    return window, invoked
+
+
+def test_a_control_that_exists_but_is_hidden_is_not_clicked(monkeypatch) -> None:
+    from navya.tools import desktop
+
+    backend = desktop.PywinautoBackend()
+    window, invoked = _fake_uia_window(("Close Tab", False), ("Close Tab", False))
+    monkeypatch.setattr(backend, "_window", lambda handle: window)
+    with pytest.raises(DesktopAccessError, match="not visible"):
+        backend.click(1, "Close Tab")
+    assert invoked == []
+
+
+def test_the_visible_one_of_several_same_named_controls_is_clicked(monkeypatch) -> None:
+    from navya.tools import desktop
+
+    backend = desktop.PywinautoBackend()
+    window, invoked = _fake_uia_window(("Save", False), ("Save", True))
+    monkeypatch.setattr(backend, "_window", lambda handle: window)
+    backend.click(1, "Save")
+    assert invoked == ["Save"]

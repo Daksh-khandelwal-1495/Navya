@@ -306,12 +306,19 @@ class PywinautoBackend:
 
         return Desktop(backend="uia").window(handle=handle)
 
-    def _control(self, handle: int, name: str) -> Any:
+    def _control(self, handle: int, name: str, visible_only: bool = False) -> Any:
         win = self._window(handle)
         matches = [d for d in win.wrapper_object().descendants() if d.element_info.name == name]
-        if matches:
-            return next((d for d in matches if d.element_info.visible), matches[0])
-        return win.child_window(title=name, found_index=0).wrapper_object()
+        if not matches:
+            return win.child_window(title=name, found_index=0).wrapper_object()
+        shown = next((d for d in matches if d.element_info.visible), None)
+        if shown is None and visible_only:
+            # Never act on something the user cannot see (hover-only buttons, closed menus).
+            raise DesktopAccessError(
+                f"{name!r} exists but is not visible right now (it may appear only on hover or "
+                "inside a closed menu). Open its menu first, or use desktop.click_text."
+            )
+        return matches[0] if shown is None else shown
 
     def list_controls(self, handle: int) -> list[dict[str, str]]:
         if self._busy(handle):
@@ -331,7 +338,7 @@ class PywinautoBackend:
         self._refuse_if_busy(handle)
 
         def run() -> None:
-            target = self._control(handle, control_name)
+            target = self._control(handle, control_name, visible_only=True)
             try:
                 # UI Automation "invoke" presses the control directly, so it cannot land
                 # on the wrong spot while a window is still moving or restoring.
@@ -407,7 +414,7 @@ class PywinautoBackend:
         self._refuse_if_busy(handle)
 
         def run() -> None:
-            target = self._control(handle, control_name)
+            target = self._control(handle, control_name, visible_only=True)
             if target.element_info.element.CurrentIsPassword:
                 raise DesktopAccessError("Refusing to type into a password field.")
             target.set_focus()

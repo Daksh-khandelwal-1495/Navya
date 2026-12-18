@@ -90,3 +90,17 @@ def test_text_from_a_file_cannot_schedule_anything(tmp_path: Path) -> None:
                  expected_outcome="scheduled")])
     assert controller.run(plan).state is TaskState.FAILED
     assert len(env.schedule.items()) == before
+
+
+def test_cancel_matches_words_and_fails_loudly_when_nothing_matches(tmp_path: Path) -> None:
+    from navya.schedule import ScheduleError
+
+    registry, store = registry_with(tmp_path)
+    store.add("reminder", "water the plants", "tomorrow at 9", NOW)
+    cancel = registry.get("schedule.cancel").handler
+    with pytest.raises(ScheduleError, match="water the plants"):
+        cancel({"text": "dentist reminder"})
+    with pytest.raises(ScheduleError):
+        cancel({"text": "the reminder"})  # filler alone never cancels everything
+    assert cancel({"text": "plants reminder"}) == {"cancelled": 1}
+    assert store.items() == []

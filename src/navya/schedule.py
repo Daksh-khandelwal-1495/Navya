@@ -32,6 +32,8 @@ _EVERY = re.compile(
     re.IGNORECASE,
 )
 Rule = dict[str, Any]
+_FILLER = {"the", "my", "a", "an", "to", "for", "about", "of", "reminder", "reminders",
+           "routine", "routines", "one", "scheduled", "all"}
 
 
 class ScheduleError(ValueError):
@@ -193,12 +195,24 @@ class ScheduleStore:
         return item
 
     def cancel(self, words: str) -> int:
+        """Cancel items by id, by text containing ``words``, or whose text has all its words.
+
+        Filler such as 'the', 'my' or 'reminder' is ignored, so 'the plants reminder' finds
+        'water the plants'. Filler alone matches nothing.
+        """
+
         needle = " ".join(words.split()).casefold()
-        if not needle:
+        wanted = set(re.findall(r"[\w']+", needle)) - _FILLER
+        if not needle or not wanted:
             return 0
+
+        def matches(item: dict[str, Any]) -> bool:
+            text = item["text"].casefold()
+            return item["id"] == needle or needle in text or wanted <= set(re.findall(r"[\w']+", text))
+
         with self._lock:
             items = self._load()
-            kept = [i for i in items if needle not in i["text"].casefold() and i["id"] != needle]
+            kept = [i for i in items if not matches(i)]
             self._save(kept)
         return len(items) - len(kept)
 
@@ -258,6 +272,13 @@ def register_schedule_tools(
 ) -> None:
     """Reminders and routines; what and when must be the user's own words."""
 
+    def cancel(words: str) -> dict[str, Any]:
+        removed = store.cancel(words)
+        if removed == 0:  # an error, so a model cannot report a cancel that did not happen
+            listed = "; ".join(describe(i) for i in store.items()) or "nothing"
+            raise ScheduleError(f"Nothing scheduled matches {words!r}. Scheduled: {listed}.")
+        return {"cancelled": removed}
+
     def reminder(a: Any) -> dict[str, Any]:
         args = _ReminderArguments.model_validate(a)
         return {"scheduled_item": describe(store.add("reminder", args.message, args.when, now()))}
@@ -292,6 +313,6 @@ def register_schedule_tools(
         name="schedule.cancel",
         description="Cancel scheduled items whose text contains these words from the request.",
         input_model=_CancelArguments, risk=RiskLevel.LOCAL_WRITE,
-        handler=lambda a: {"cancelled": store.cancel(_CancelArguments.model_validate(a).text)},
+        handler=lambda a: cancel(_CancelArguments.model_validate(a).text),
         goal_bound_fields=("text",),
     ))

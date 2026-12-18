@@ -60,7 +60,8 @@ are spoken if spoken replies are on); routines run a read-only task and show its
 ### 7.4 Window, evals and real check
 - [x] Window sidebar "Scheduled" list with Cancel; the window ticks the scheduler every
       20 s while open; routine answers appear in the log and history.
-- [x] Full eval on Nemotron: 50/50 (212 s). Local model: see below.
+- [x] Full eval on Nemotron: 50/50 (212 s). Local qwen2.5:3b, schedule tasks: 4/5, then 5/5
+      after cancel learned to match words ("plants reminder") and to fail when nothing matches.
 - [x] Real check: a reminder one minute ahead pops up on screen (screenshot), Snooze works,
       a routine "every day at <now+1 min>, what files are in my workspace" runs read-only.
       Done 2026-12-18: `navya scheduler` showed the reminder 6 s after it was due, Snooze moved

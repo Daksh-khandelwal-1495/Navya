@@ -66,6 +66,8 @@ navya history                      # task metadata (30-day retention by default)
 navya schedule                     # reminders and routines; --remind/--routine with --when, --cancel
 navya scheduler                    # keep reminders popping up without the window
 navya teach log-hours              # show Navya a task once; it drafts a skill
+navya xray                         # live Privacy X-Ray ("What Navya sees")
+navya xray --save proof.png        # save a 1280px redacted proof card PNG
 ```
 
 `--live` requires typing `LIVE`, and every consequential action still asks for a separate one-time approval bound to the exact tool and arguments. Screenshots are deleted after the task unless `--keep-screenshots` is given.
@@ -116,7 +118,7 @@ navya agent "..." --model cloud
 - **Apps without accessibility (Phase 6):** when a window exposes almost no controls, Navya also reads its screen text locally (private windows blacked out, only during a task) and marks text that appeared since its last look, so it notices what an action changed.
 - **Take back control:** during real actions, moving the mouse pauses Navya and pressing **Esc twice** stops it (Navya's own clicks and approval dialogs do not count). Turn off with `NAVYA_TAKEOVER=0`.
 - **Overlay:** while a task runs, a small bar at the top of the screen shows the current step with Pause, Resume and Stop.
-- **Privacy zones:** password managers, banking pages, private browsing and anything in `NAVYA_PRIVATE_APPS` (program names or title words, comma separated) are blacked out before any OCR, saved screenshot or cloud vision.
+- **Privacy zones & Privacy X-Ray:** password managers, banking pages, private browsing and anything in `NAVYA_PRIVATE_APPS` (program names or title words, comma separated) are blacked out before any OCR, saved screenshot or cloud vision. Click **Privacy X-Ray** in `navya ui` (or run `navya xray` / `navya xray --save proof.png`) to watch live what Navya actually sees—showing real-time green **Privacy Shields** over private windows, cyan local OCR target boxes over allowed apps, zero background capture when closed, and one-click shareable proof cards.
 - **Cloud vision (optional, off by default):** with `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`, the agent may use `screen.describe` (when local OCR is not enough) or `desktop.find_icon` + `desktop.click_icon` (to locate and click unlabelled icons). Each screenshot is privacy-redacted, sent to NVIDIA's `nemotron-3.5-super-vl` model, and requires your external approval before sending; located icons are highlighted on screen before clicking.
 - **WhatsApp, your own chat only:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared. Sending to anyone else is refused.
 

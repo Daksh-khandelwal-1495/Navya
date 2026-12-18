@@ -163,6 +163,8 @@ class NavyaApp:
         self._teach: Any = None
         self.teach_bar: tk.Toplevel | None = None
         self.teach_review: tk.Toplevel | None = None
+        self.xray_window: Any = None
+        self._data_dir = settings.data_dir
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
@@ -195,8 +197,27 @@ class NavyaApp:
         if self._schedule_job is not None:
             self.root.after_cancel(self._schedule_job)
             self._schedule_job = None
+        if self.xray_window is not None:
+            self.xray_window.close()
+            self.xray_window = None
         self._schedule_lock.release()
         self.overlay.destroy()
+
+    def open_xray(self) -> None:
+        """Open the live Privacy X-Ray viewer showing what Navya sees."""
+
+        from navya.xray import NavyaXRayWindow
+
+        if self.xray_window is not None and self.xray_window.window.winfo_exists():
+            self.xray_window.window.deiconify()
+            self.xray_window.window.lift()
+            self.xray_window.refresh_once()
+            return
+        self.xray_window = NavyaXRayWindow(
+            self.root,
+            self._data_dir,
+            on_log=lambda text, kind: self._events.put(("log", (text, kind))),
+        )
 
     # ----- teach by showing ---------------------------------------------
     def teach(self) -> None:
@@ -420,6 +441,8 @@ class NavyaApp:
             side="left", padx=10, pady=(8, 0))
         self.badge = tk.Label(header, font=(FONT, 9, "bold"), padx=12, pady=4)
         self.badge.pack(side="right")
+        self.xray_button = ttk.Button(header, text="Privacy X-Ray", command=self.open_xray)
+        self.xray_button.pack(side="right", padx=(0, 10))
         self.ai_label = ttk.Label(header, text="Local AI: checking...", style="Muted.TLabel")
         self.ai_label.pack(side="right", padx=16)
         self._show_badge()

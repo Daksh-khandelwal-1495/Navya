@@ -596,3 +596,31 @@ def test_teach_review_can_keep_typed_text_and_refuses_bad_names(root, tmp_path: 
     text = (tmp_path / "skills" / "log-hours" / "skill.toml").read_text(encoding="utf-8")
     assert 'text = "3"' in text and "{hours}" not in text
     ui.close()
+
+
+def test_privacy_xray_button_opens_live_shield_window(root, tmp_path: Path, monkeypatch) -> None:
+    from PIL import Image
+
+    from navya import xray
+    from navya.privacy import PrivateWindow
+    from navya.tools.desktop import WindowInfo
+    from navya.tools.ocr import OcrWord
+    from navya.ui.app import NavyaApp
+
+    raw = Image.new("RGB", (640, 360), "#e8eef5")
+    windows = [
+        PrivateWindow(WindowInfo(2, "MyBank - Secret Vault", "1password.exe"), (340, 20, 620, 300)),
+    ]
+    words = [OcrWord("Calculator", 40, 50, 90, 20)]
+    monkeypatch.setattr(xray, "capture_primary_screen", lambda: (raw, (0, 0)))
+    monkeypatch.setattr(xray, "visible_windows", lambda: windows)
+    monkeypatch.setattr(xray, "windows_ocr_words", lambda _img: [words])
+
+    ui = NavyaApp(root, base_dir=tmp_path, ai_status=lambda: "x")
+    ui.xray_button.invoke()
+    root.update()
+    assert ui.xray_window is not None
+    assert ui.xray_window.window.winfo_exists()
+    assert "1 private window" in ui.xray_window.status.get()
+    ui.xray_window.close()
+    ui.close()

@@ -28,7 +28,7 @@ Written 2026-12-17 for the next agent. Read this file, then `README.md`, `docs/R
 
 ```powershell
 cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
-.\.venv\Scripts\python.exe -m pytest -q            # 776 passed, 2 skipped (NAVYA_LIVE_TESTS=1 for live web/vision)
+.\.venv\Scripts\python.exe -m pytest -q            # 781 passed, 2 skipped (NAVYA_LIVE_TESTS=1 for live web/vision)
 .\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m mypy src
 .\.venv\Scripts\navya.exe eval --model nvidia --label <name>        # 39 tasks, ~10 min
@@ -52,7 +52,7 @@ cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
 | Agent harness | `agent.py` (turn loop, memory, argument constraints, harness observations, done-gate, recipes, window hints), `skills.py` (router + built-in skills + requirements), `observe.py` (result text for models and people) |
 | Models | `planners/model.py` (Ollama, Anthropic), `planners/openai_compat.py` (NVIDIA Nemotron incl. vision), `planners/tiered.py` (strong/fast + hedging), `planners/rules.py` (no-AI planner, prohibited-request filter) |
 | Tools | `tools/workspace.py` (files, folders, copy, move, search, open in Explorer), `tools/browser.py` (read page, follow same-site link), `tools/desktop.py` (allowlist, any-app read/grant/click-text, keypad, click sequence), `tools/messaging.py` (WhatsApp own chat only), `tools/ocr.py` (layout OCR), `tools/vision.py` (opt-in cloud vision), `tools/screenshot.py`, `tools/window.py`, `tools/system.py` |
-| Privacy and control | `privacy.py` (privacy zones), `takeover.py` (mouse/Esc takeover) |
+| Privacy and control | `privacy.py` (privacy zones), `xray.py` (live Privacy X-Ray "What Navya sees" viewer & 1280px proof cards), `takeover.py` (mouse/Esc takeover) |
 | Voice | `voice.py` (Whisper default, Windows fallback), `microphone.py` (only mic code; bounded), `speech.py` (TTS with stoppable handle), `conversation.py` (talk loop, barge-in, voice approvals), `hotkey.py` (Ctrl+Alt+N) |
 | Skills | `skillpacks.py` (declarative skills, trust pinning), `skill_learn.py` (draft from a window), skills live in `skills/` |
 | Evals and checks | `evals/` (fake apps, 39 tasks, runner with timing summary, `asr.py` recogniser comparison), `smoke.py` |
@@ -62,7 +62,7 @@ cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
 
 | Phase | Status |
 |---|---|
-| 1 You stay in charge | Done: mouse/Esc takeover, overlay, privacy zones (all checked on the real machine except real Esc presses) |
+| 1 You stay in charge | Done: mouse/Esc takeover, overlay, privacy zones, live **Privacy X-Ray** (`xray.py`, UI button, `navya xray --save`) verified on real Windows desktop & OCR |
 | 2 Any app, safely | Done: pointer context, read any window, per-task grant, click by OCR text, vision-located icon clicks (refused if the window moved after locating) |
 | 3 Speed | Done: timing summary, batched approvals, Ultra-first hedging (38/38 in 527 s, slowest call 26 s), harness first steps and waiting for UI changes (window tasks 8 vs 11 calls) |
 | 4 Voice | Done: `navya talk`, window Conversation with voice/dialog approval race, barge-in, Whisper `base.en` (kept over `small.en`). **Never tested with the user's real microphone** |

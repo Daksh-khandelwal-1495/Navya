@@ -778,6 +778,46 @@ def teach(
 
 
 @app.command()
+def xray(
+    save: Annotated[
+        Path | None,
+        typer.Option("--save", help="Save a Privacy X-Ray proof PNG instead of opening the window."),
+    ] = None,
+    no_ocr: Annotated[
+        bool, typer.Option("--no-ocr", help="Hide local OCR bounding boxes on the capture.")
+    ] = False,
+) -> None:
+    """Open live Privacy X-Ray ('What Navya sees') or save a redacted proof PNG."""
+
+    from navya import xray as xray_mod
+
+    if save is not None:
+        snapshot = xray_mod.capture_xray_snapshot(show_ocr=not no_ocr)
+        target = save.expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        xray_mod.render_proof_card(snapshot).save(target)
+        console.print(f"Saved Privacy X-Ray proof to {target} ({snapshot.summary()})", markup=False)
+        return
+
+    import tkinter as tk
+
+    from navya.ui.app import apply_theme
+
+    root = tk.Tk()
+    root.withdraw()
+    apply_theme(root)
+    settings = Settings.default()
+    viewer = xray_mod.NavyaXRayWindow(root, settings.data_dir)
+
+    def close_all() -> None:
+        viewer.close()
+        root.destroy()
+
+    viewer.window.protocol("WM_DELETE_WINDOW", close_all)
+    root.mainloop()
+
+
+@app.command()
 def agent(
     goal: Annotated[str, typer.Argument(help="The task for the AI agent.")],
     model: Annotated[str, typer.Option("--model", help="ollama (local), cloud or nvidia.")] = "ollama",

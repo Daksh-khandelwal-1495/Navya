@@ -78,7 +78,7 @@ def test_files_skill_lists_files_first_and_limits_reads_to_them(tmp_path: Path) 
     first = model.calls[0]
     assert "evil.txt" in json.dumps(first[1]["observations"])
     assert options(first[2])["workspace.read_text_file"]["relative_path"]["enum"] == [
-        "evil.txt", "notes.md", "plans.txt"
+        "evil.txt", "notes.md", "pinned.txt", "plans.txt"
     ]
 
 

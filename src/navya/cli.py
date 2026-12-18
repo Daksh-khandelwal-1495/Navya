@@ -22,6 +22,7 @@ from navya.config import Settings
 from navya.controller import Approver, CancellationToken, Observer, TaskController
 from navya.env_file import load_env_file
 from navya.history import TaskHistory
+from navya.memory import MemoryStore, register_memory_tools
 from navya.observe import describe
 from navya.planner import EchoArguments, MockPlanner, Planner, PlanningError
 from navya.planners.model import CloudPlanner, OllamaPlanner, ToolInfo
@@ -143,6 +144,7 @@ def build_controller(
         registry, ScreenshotService(settings.data_dir / "screenshots", capture_image=capture_private_safe)
     )
     register_browser_tool(registry, BrowserService(settings.data_dir / "browser_profile"))
+    register_memory_tools(registry, MemoryStore(settings.data_dir / "memory.json"))
     allowed_external: frozenset[str] = frozenset()
     if self_messaging_enabled():
         register_messaging_tool(
@@ -380,6 +382,29 @@ def status() -> None:
     console.print(
         f"Default tool timeout: {controller.settings.tool_timeout_seconds:g}s", markup=False
     )
+
+
+@app.command()
+def memory(
+    forget: str = typer.Option("", "--forget", help="Forget memories containing this text."),
+    clear: bool = typer.Option(False, "--clear", help="Forget everything (asks first)."),
+) -> None:
+    """Show what Navya remembers (kept only on this PC), or forget some or all of it."""
+
+    store = MemoryStore(Settings.default().data_dir / "memory.json")
+    if clear:
+        typer.confirm("Forget everything Navya remembers?", abort=True)
+        removed = store.forget("")["forgotten"]
+        console.print(f"forgot {removed}", markup=False)
+        return
+    if forget:
+        console.print(f"forgot {store.forget(forget)['forgotten']}", markup=False)
+        return
+    items = store.all()
+    if not items:
+        console.print("Navya remembers nothing yet. Say 'remember that ...' in a task.", markup=False)
+    for item in items:
+        console.print(f"- {item}", markup=False)
 
 
 @app.command()

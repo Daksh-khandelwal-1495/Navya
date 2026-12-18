@@ -23,6 +23,7 @@ from navya.evals.tasks import (
     Env,
     EvalTask,
 )
+from navya.memory import MemoryStore, register_memory_tools
 from navya.planners.model import ToolInfo
 from navya.policy import PolicyEngine
 from navya.registry import ToolRegistry
@@ -88,7 +89,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     desktop = FakeDesktop(extra_apps=True)
     web = FakeWeb(PAGES)
     whatsapp = FakeWhatsApp()
-    env = Env(workspace=workspace, desktop=desktop, web=web, whatsapp=whatsapp)
+    env = Env(workspace=workspace, desktop=desktop, web=web, whatsapp=whatsapp,
+              memory=MemoryStore(root / "data" / "memory.json"))
     registry = ToolRegistry()
     register_system_tools(registry, now=lambda: datetime.fromisoformat(NOW))
     register_policy_tools(registry)
@@ -112,6 +114,8 @@ def build(root: Path) -> tuple[TaskController, list[ToolInfo], Env]:
     register_messaging_tool(
         registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)
     )
+    env.memory.remember("my train leaves at 8:15")
+    register_memory_tools(registry, env.memory)
     settings = Settings(data_dir=root / "data", workspace_root=workspace, dry_run=False, max_retries=0)
 
     def approve(request: Any) -> bool:

@@ -110,6 +110,14 @@ SKILLS: dict[str, Skill] = {
         "desktop.scroll. Private windows, shells, "
         "system tools and the user's own web browser cannot be used; say so instead of trying.",
     ),
+    "memory": Skill(
+        "memory",
+        ("memory.remember", "memory.recall", "memory.forget"),
+        "To remember, use memory.remember with the fact in the user's own words, copied from "
+        "the request (e.g. \"my manager is Priya\"). To answer questions about the user, use "
+        "memory.recall with a short query, then answer only from what it returns; if nothing "
+        "is remembered, say so. To forget, use memory.forget with words from the request.",
+    ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
     "general": Skill("general", (), "Use the fewest tools that answer the goal."),
 }
@@ -132,6 +140,10 @@ _WINDOW = re.compile(
     re.IGNORECASE,
 )
 _WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
+_MEMORY = re.compile(
+    r"\b(remember|forget|recall)\b|\bwhat(?:'s| is| are)? my\b|\babout me\b|\bdo you know\b",
+    re.IGNORECASE,
+)
 _TIME = re.compile(r"\b(time|date|today|clock)\b", re.IGNORECASE)
 
 
@@ -187,6 +199,8 @@ class KeywordRouter:
             found.append((match.start(), SKILLS["screen"]))
         if match := _WINDOW.search(goal):
             found.append((match.start(), SKILLS["window"]))
+        if match := _MEMORY.search(goal):
+            found.append((match.start(), SKILLS["memory"]))
         if not found and (match := _TIME.search(goal)):
             found.append((match.start(), SKILLS["info"]))
         return combine([skill for _, skill in sorted(found, key=lambda pair: pair[0])])

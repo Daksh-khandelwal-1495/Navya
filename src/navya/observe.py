@@ -19,6 +19,14 @@ def describe_data(data: dict[str, Any]) -> str:
 
 
 def _describe(data: dict[str, Any]) -> str:
+    if "memories" in data:
+        found = [str(m) for m in data["memories"]]
+        return "remembered: " + "; ".join(found) if found else "nothing remembered about that"
+    if "remembered" in data:
+        return f"remembered: {data['remembered']}"
+    if "forgotten" in data:
+        n = int(data["forgotten"])
+        return f"forgot {n} memor{'y' if n == 1 else 'ies'}"
     if "windows" in data:
         listed = [f"{w['title']} ({w['process']}, {w['control']})" for w in data["windows"]]
         return "open windows: " + ("; ".join(listed) or "none")

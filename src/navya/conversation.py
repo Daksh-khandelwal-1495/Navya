@@ -111,8 +111,12 @@ def spoken_summary(request: ApprovalRequest) -> str:
     return f"Navya wants to {step(request.tool_name, dict(target))}."
 
 
+# A reply that is ONLY a command may repeat words from the prompt (e.g. "send it").
+# Anything longer must pass the echo check, so Navya's own prompt heard through the
+# speakers ("say send it to confirm") can never approve a send.
 _COMMAND = re.compile(
-    r"^\s*(yes|yeah|yep|yup|sure|okay|ok|go ahead|do it|approve|approved|no|nope)\s*$|send it",
+    r"^\s*(yes|yeah|yep|yup|sure|okay|ok|go ahead|do it|approve|approved|no|nope|"
+    r"(yes\s+)?send it)\s*[.!]?\s*$",
     re.IGNORECASE,
 )
 

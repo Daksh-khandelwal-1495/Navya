@@ -211,3 +211,18 @@ def test_talk_live_asks_approvals_by_voice(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli, "make_model", lambda _k, _t: object())
     result = CliRunner().invoke(cli.app, ["talk", "--live"], input="LIVE\n")
     assert result.exit_code == 0 and used == ["voice"]
+
+
+@pytest.mark.parametrize(
+    "heard, approved",
+    [
+        (["say send it to confirm", "no"], False),           # Navya's own prompt echoed, then the user
+        (["say send it to confirm", "send it"], True),
+        (["this sends something outside your computer say send it to confirm"], False),
+        (["send it"], True),
+        (["yes send it"], True),
+    ],
+)
+def test_navyas_own_prompt_can_never_approve_a_send(heard: list[str], approved: bool) -> None:
+    approve = voice_approver(listen=scripted(*heard), speak=lambda t: Speaker())
+    assert approve(request("messaging.whatsapp_to_self", '{"text": "hi"}', "external_side_effect")) is approved

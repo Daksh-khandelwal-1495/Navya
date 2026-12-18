@@ -63,9 +63,9 @@ cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
 | Phase | Status |
 |---|---|
 | 1 You stay in charge | Done: mouse/Esc takeover, overlay, privacy zones (all checked on the real machine except real Esc presses) |
-| 2 Any app, safely | Items 1–3 done (pointer context, read any window, per-task grant); item 4 done with local OCR click-by-text; **vision grounding for icons not done** |
-| 3 Speed | Timing summary, batched approvals (verified for real: 1 approval instead of 3), tiered model. Measured: Ultra 38/38 in 569 s (median 4.4 s/call); Lightning 38/38 in 1,110 s (median 9.8 s) so default is now **Ultra first, Lightning only hedges calls > 12 s** (`NAVYA_TWO_SPEED=hedge`). **Benchmark of this default was still running at handoff (label `hedge-default`)**. Item 3 (event-driven observation) not started |
-| 4 Voice | Done: `navya talk`, window Conversation switch, barge-in with echo filter, spoken approvals ("send it" for external), Whisper default (1.8% vs 26.5% word errors on synthetic speech). **Never tested with the user's real microphone** |
+| 2 Any app, safely | Done: pointer context, read any window, per-task grant, click by OCR text, vision-located icon clicks (refused if the window moved after locating) |
+| 3 Speed | Done: timing summary, batched approvals, Ultra-first hedging (38/38 in 527 s, slowest call 26 s), harness first steps and waiting for UI changes (window tasks 8 vs 11 calls) |
+| 4 Voice | Done: `navya talk`, window Conversation with voice/dialog approval race, barge-in, Whisper `base.en` (kept over `small.en`). **Never tested with the user's real microphone** |
 | 5 Breadth | Done: `navya skills learn`, drafts for Sticky Notes, Media Player, VLC (disabled), `navya smoke` 7/7 on real apps |
 | 6 Continuous perception | Not started (research) |
 

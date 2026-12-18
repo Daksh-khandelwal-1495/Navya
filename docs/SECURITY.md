@@ -54,9 +54,9 @@ On uncertain state, policy violation, repeated failure, unexpected foreground wi
 ## Residual risks (accepted, not yet solved)
 
 - A tool that times out or is cancelled keeps running in its thread until it returns.
-- Browser address checks happen before the request; DNS rebinding between check and fetch is possible.
+- Browser address checks happen before navigation, on Playwright route interception, and on response `server_addr()` peers (blocking DNS-rebound responses before page data is read), though an initial TCP fetch could still connect if DNS rebinds mid-flight before the response arrives.
 - The audit hash chain detects edits and removals, not truncation of the newest lines or a full rewrite.
-- Secret scrubbing is pattern-based and will miss unlabelled secrets.
+- Secret scrubbing redacts common provider tokens (`nvapi-`, `sk-`, `ghp_`, `AKIA`, `AIza`, `xox...`), `Bearer`/`Basic` auth headers, and labelled secrets, but pattern-based scrubbing can still miss unlabelled secrets.
 - Data is stored under the current folder, unencrypted, readable by anything running as the same user.
 - Prompt injection can still make a model give a wrong answer or propose a bad step; approvals are the control, so read them.
-- The desktop foreground window is checked just before input; it can change in between.
+- The desktop foreground window is verified before target setup and re-verified right before coordinate clicks (`click_text`, `click_icon`), keys, and scrolling, reducing—though not eliminating—OS focus-race windows.

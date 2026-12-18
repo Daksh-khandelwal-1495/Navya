@@ -454,3 +454,46 @@ def test_owned_dialogs_are_listed_alongside_top_level_windows(monkeypatch) -> No
     monkeypatch.setattr(desktop.PywinautoBackend, "_uia_call", staticmethod(lambda fn, **_: [main]))
     monkeypatch.setattr(desktop, "_win32_owned_dialogs", lambda: [dialog, main])
     assert desktop.PywinautoBackend().windows() == [main, dialog]
+
+
+def test_click_text_refuses_when_foreground_window_changes_before_click() -> None:
+    backend = FakeBackend()
+    clicked: list[tuple[int, int]] = []
+    backend.highlight = lambda rect: None  # type: ignore[attr-defined]
+    backend.click_point = lambda x, y: clicked.append((x, y))  # type: ignore[attr-defined]
+
+    def steal_focus(_handle: int, _text: str):
+        backend.front = WindowInfo(99, "Other App", "other.exe")
+        return ("OK", (10, 10, 50, 30))
+
+    backend.find_text = steal_focus  # type: ignore[attr-defined]
+    service, _ = make_service(backend)
+    with pytest.raises(DesktopAccessError, match="foreground"):
+        service.click_text("Untitled - Notepad", "OK")
+    assert clicked == []
+
+
+def test_click_icon_refuses_when_foreground_window_changes_before_click() -> None:
+    from PIL import Image
+
+    backend = FakeBackend()
+    clicked: list[tuple[int, int]] = []
+    backend.highlight = lambda rect: None  # type: ignore[attr-defined]
+    backend.click_point = lambda x, y: clicked.append((x, y))  # type: ignore[attr-defined]
+    backend.capture_window = lambda _handle: (Image.new("RGB", (100, 100), "white"), (0, 0, 100, 100))  # type: ignore[attr-defined]
+    service, _ = make_service(backend)
+
+    class Vision:
+        def describe_image(self, _png: bytes, _prompt: str) -> str:
+            return '{"found": true, "box": [100, 100, 300, 300]}'
+
+    service.find_icon("Untitled - Notepad", "Gear", Vision())
+    # Simulate another app stealing focus right as capture_window runs inside click_icon
+    def capture_and_steal(_handle: int):
+        backend.front = WindowInfo(99, "Other App", "other.exe")
+        return (Image.new("RGB", (100, 100), "white"), (0, 0, 100, 100))
+
+    backend.capture_window = capture_and_steal  # type: ignore[attr-defined]
+    with pytest.raises(DesktopAccessError, match="foreground"):
+        service.click_icon("Untitled - Notepad", "Gear")
+    assert clicked == []

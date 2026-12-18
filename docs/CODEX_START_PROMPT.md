@@ -1,5 +1,7 @@
 # Codex task: Build Navya MVP from this specification
 
+> **Historical prompt (superseded):** Kept for reference from initial MVP scaffolding; see [HANDOFF.md](HANDOFF.md) for current ground rules and repository state.
+
 You are implementing **Navya**, a Windows-first, local-first desktop computer-use agent. Read `README.md` and all files under `docs/` before coding. Treat `PRD.md`, `ARCHITECTURE.md`, and `SECURITY.md` as binding requirements.
 
 ## Working rules

@@ -1,6 +1,8 @@
 # Product Requirements Document: Navya
 
-**Status:** Draft v1.0  
+> **Historical MVP spec (superseded):** For current capabilities, architecture, and roadmap status, see [README.md](../README.md), [ROADMAP.md](ROADMAP.md), and [HANDOFF.md](HANDOFF.md).
+
+**Status:** Draft v1.0 (initial MVP spec)  
 **Product type:** Personal desktop computer-use agent  
 **Initial platform:** Windows 10/11  
 **Primary interface:** Local command-line interface; later a desktop UI  

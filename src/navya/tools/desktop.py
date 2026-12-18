@@ -859,6 +859,7 @@ class DesktopService:
         label, rect = found
         before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
+        self._verify_foreground_now(handle)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
         return self._note_new_windows({"clicked_text": label}, before, handle)
@@ -900,6 +901,7 @@ class DesktopService:
                                      "locate it again.")
         before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
+        self._verify_foreground_now(handle)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
         return self._note_new_windows({"clicked_icon": target, "box": list(rect)}, before, handle)
@@ -1014,6 +1016,16 @@ class DesktopService:
             )
         return front.handle
 
+    def _verify_foreground_now(self, handle: int) -> None:
+        """Re-verify the target window kept focus after OCR/capture/highlight before input."""
+
+        front = self._backend.foreground()
+        if front is None or front.handle != handle:
+            found = front.title if front else ""
+            raise DesktopAccessError(
+                f"Target window is no longer in the foreground (found {found!r}); stopping."
+            )
+
     def click(self, window_title: str, control_name: str) -> dict[str, Any]:
         """Click a named control in the foreground allowlisted window."""
 
@@ -1060,6 +1072,7 @@ class DesktopService:
                                      "is how you stop Navya).")
         handle = self._check_target(window_title)
         before = {w.handle: w for w in self._backend.windows()}
+        self._verify_foreground_now(handle)
         self._backend.press_keys(handle, list(keys))
         self._pending_change.add(handle)
         return self._note_new_windows({"pressed": list(keys)}, before, handle)
@@ -1070,6 +1083,7 @@ class DesktopService:
         if direction not in {"up", "down", "left", "right"} or not 1 <= amount <= 50:
             raise DesktopAccessError("Scroll up, down, left or right by 1 to 50.")
         handle = self._check_target(window_title)
+        self._verify_foreground_now(handle)
         self._backend.scroll(handle, direction, amount)
         self._pending_change.add(handle)
         return {"scrolled": direction, "amount": amount}

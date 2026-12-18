@@ -166,3 +166,89 @@ def test_log_verify_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     event["tool_name"] = "edited"
     path.write_text(json.dumps(event) + "\n")
     assert runner.invoke(app, ["log", "--verify"]).exit_code != 0
+
+
+def test_audit_scrubs_provider_tokens_and_basic_auth(tmp_path: Path) -> None:
+    audit = AuditLogger(tmp_path / "a.jsonl")
+    audit.log(
+        AuditEvent(
+            task_id=uuid4(),
+            tool_name="t",
+            decision="d",
+            outcome="o",
+            arguments={
+                "nvapi_key": "nvapi-secret-value",
+                "note": (
+                    "nvapi-abcdefghijklmnopqrstuvwxyz012345 "
+                    "AIzaSyD1234567890abcdefghijklmnop "
+                    "xoxb-1234567890-abcdef "
+                    "Basic dXNlcjpwYXNz"
+                ),
+            },
+            message="auth Basic dXNlcjpwYXNz nvapi-abcdefghijklmnopqrstuvwxyz012345",
+        )
+    )
+    written = audit.path.read_text()
+    for leaked in (
+        "nvapi-secret-value",
+        "nvapi-abcdefghijklmnopqrstuvwxyz012345",
+        "AIzaSyD1234567890abcdefghijklmnop",
+        "xoxb-1234567890-abcdef",
+        "dXNlcjpwYXNz",
+    ):
+        assert leaked not in written
+
+
+def test_browser_refuses_dns_rebinding_response_server_addr(tmp_path: Path) -> None:
+    from .test_browser import FakePage
+
+    class ReboundResponse:
+        def server_addr(self) -> dict[str, object]:
+            return {"ipAddress": "127.0.0.1", "port": 80}
+
+    class RebindingPage(FakePage):
+        def goto(self, url: str, wait_until: str):
+            super().goto(url, wait_until)
+            return ReboundResponse()
+
+    fake = FakePlaywright()
+    fake.chromium.context.page = RebindingPage()
+    service = BrowserService(
+        tmp_path / "p",
+        playwright_factory=lambda: FakePlaywrightManager(fake),
+        resolver=lambda _host: ["93.184.216.34"],
+    )
+    with pytest.raises(BrowserAccessError, match="private"):
+        service.inspect(BrowserReadArguments(url="https://rebind.example/"))
+
+
+def test_browser_refuses_dns_rebinding_subresource_response(tmp_path: Path) -> None:
+    from .test_browser import FakePage
+
+    class SubresourceReboundResponse:
+        def server_addr(self) -> dict[str, object]:
+            return {"ipAddress": "169.254.169.254", "port": 80}
+
+    class SubresourcePage(FakePage):
+        def __init__(self) -> None:
+            super().__init__()
+            self._handlers: dict[str, object] = {}
+
+        def on(self, event: str, handler: object) -> None:
+            self._handlers[event] = handler
+
+        def goto(self, url: str, wait_until: str) -> None:
+            super().goto(url, wait_until)
+            handler = self._handlers.get("response")
+            if callable(handler):
+                handler(SubresourceReboundResponse())
+
+    fake = FakePlaywright()
+    fake.chromium.context.page = SubresourcePage()
+    service = BrowserService(
+        tmp_path / "p",
+        playwright_factory=lambda: FakePlaywrightManager(fake),
+        resolver=lambda _host: ["93.184.216.34"],
+    )
+    with pytest.raises(BrowserAccessError, match="private"):
+        service.inspect(BrowserReadArguments(url="https://rebind-sub.example/"))

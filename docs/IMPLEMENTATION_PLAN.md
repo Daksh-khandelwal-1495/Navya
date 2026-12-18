@@ -1,5 +1,7 @@
 # Navya Implementation Plan
 
+> **Historical MVP plan (completed):** Phases 0–5, 7, and 8 are implemented; see [ROADMAP.md](ROADMAP.md) and [HANDOFF.md](HANDOFF.md) for current status.
+
 Build in small vertical slices. Do not start with voice, streaming video, a complex UI, or autonomous shell access.
 
 ## Phase 0: Repository foundation (Day 1)

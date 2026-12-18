@@ -23,7 +23,13 @@ _SECRET_MARKERS = (
 _REDACTED = "[REDACTED]"
 _BODY_KEYS = {"content", "text"}  # user data: record only its size
 _TOKENS = re.compile(
-    r"sk-[A-Za-z0-9_\-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._\-]+"
+    r"nvapi-[A-Za-z0-9_\-]{16,}"
+    r"|sk-[A-Za-z0-9_\-]{16,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|AIza[0-9A-Za-z_\-]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9\-]{10,}"
+    r"|(?:Bearer|Basic)\s+[A-Za-z0-9._\-+/=]{8,}"
 )
 _LABELLED = re.compile(
     r"\b(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*|\s+is\s+)[^\s\"',}]+", re.IGNORECASE

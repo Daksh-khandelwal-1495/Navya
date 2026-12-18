@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -143,15 +143,36 @@ class BrowserService:
                 if route is not None:
                     route("**/*", self._filter_request)
                 page = context.new_page()
-                page.goto(url, wait_until="domcontentloaded")
+                rebinding_error: BrowserAccessError | None = None
+
+                def on_response(response: Any) -> None:
+                    nonlocal rebinding_error
+                    if rebinding_error is not None:
+                        return
+                    try:
+                        self._check_response_addr(response)
+                    except BrowserAccessError as exc:
+                        rebinding_error = exc
+
+                if (on := getattr(page, "on", None)) is not None:
+                    on("response", on_response)
+                response = page.goto(url, wait_until="domcontentloaded")
+                if rebinding_error is not None:
+                    raise rebinding_error
+                self._check_response_addr(response)
                 final_url = str(getattr(page, "url", "") or url)
                 self._check_public(final_url)
                 shown = url
                 if link_text is not None:
                     target = self._find_link(page, final_url, link_text)
-                    page.goto(target, wait_until="domcontentloaded")
+                    follow_response = page.goto(target, wait_until="domcontentloaded")
+                    if rebinding_error is not None:
+                        raise rebinding_error
+                    self._check_response_addr(follow_response)
                     shown = str(getattr(page, "url", "") or target)
                     self._check_public(shown)
+                if rebinding_error is not None:
+                    raise rebinding_error
                 return {
                     "url": shown,
                     "title": page.title(),
@@ -211,6 +232,25 @@ class BrowserService:
             ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses
         ):
             raise BrowserAccessError("Refusing to open a private or local network address.")
+
+    @staticmethod
+    def _check_response_addr(response: Any) -> None:
+        """Verify the actual remote IP Chromium connected to is public (guards DNS rebinding)."""
+
+        server_addr = getattr(response, "server_addr", None)
+        if not callable(server_addr):
+            return
+        try:
+            info = server_addr()
+        except Exception:  # noqa: BLE001 - cached/data responses may have no socket peer
+            return
+        if not isinstance(info, Mapping):
+            return
+        raw_ip = info.get("ipAddress")
+        if isinstance(raw_ip, str) and raw_ip:
+            addr = ipaddress.ip_address(raw_ip.split("%")[0])
+            if not addr.is_global:
+                raise BrowserAccessError("Refusing to open a private or local network address.")
 
     def _filter_request(self, route: Any) -> None:
         """Apply the same rule to redirects and page subresources."""

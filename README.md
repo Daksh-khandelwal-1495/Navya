@@ -133,6 +133,7 @@ navya agent "..." --model cloud
 | Full suite with automatic memory use (default, 2026-12-18) | 45/45 (379 s while the API was slow; median call 2.0 s) |
 | Full suite with reminders and routines (default, 2026-12-18) | 50/50 (212 s; median call 1.5 s) |
 | Full suite with a taught skill (default, 2026-12-18) | 51/51 (164 s; median call 1.3 s) |
+| Post-Phase 8 (`post-phase8`, 2026-12-18) | 50/51 in 485 s (`skill_taught_replay` typed trailing `.`, passed 1/1 on re-run; `navya smoke` 7/7) |
 
 ## Skills (plug-ins)
 
@@ -208,4 +209,5 @@ Verified on a throwaway WinForms app: Navya recorded "type into Hours, Tab, type
 - `docs/IMPLEMENTATION_PLAN.md`: phased build plan.
 - `docs/SECURITY.md`: threat model and mandatory controls.
 - `docs/ACCEPTANCE_TESTS.md`: MVP test cases.
-- `docs/CODEX_START_PROMPT.md`: paste into Codex to begin implementation.
+- `docs/CODEX_START_PROMPT.md`: historical prompt from initial implementation (superseded).
+- `.github/workflows/ci.yml`: Windows CI workflow (`ruff check .`, `mypy src`, `pytest -q` on Python 3.11 and 3.12).

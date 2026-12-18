@@ -123,6 +123,7 @@ navya agent "..." --model cloud
 | `nemotron-3-ultra-550b-a55b` (NVIDIA, free API) | 27/27, plus 5/5 on the WhatsApp and multi-app tasks |
 | Nemotron Ultra first, Lightning hedging (default, 2026-12-18) | 38/38 (705 s); new dialog task 3/3 |
 | Window tasks incl. dialogs and screen-text apps (2026-12-18) | Nemotron 6/6 (31 s); `qwen2.5:3b` local 6/6 (134 s) |
+| Full suite with keys, dialogs and screen text (default, 2026-12-18) | 41/41 in 140 s (median call 1.5 s, slowest 7 s) |
 
 ## Skills (plug-ins)
 

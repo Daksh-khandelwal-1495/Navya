@@ -76,25 +76,25 @@ draft skill (a recipe of clicks, typing and keys) that the user reviews, names a
 Afterwards "do my timesheet entry for 3 hours" replays it with new values.
 
 ### 8.1 Recorder (`navya/teach.py`)
-- [ ] Low-level mouse and keyboard hooks (ctypes `SetWindowsHookEx`, no new dependency),
+- [x] Low-level mouse and keyboard hooks (ctypes `SetWindowsHookEx`, no new dependency),
       only while recording, with a visible "Recording, Esc twice to stop" bar; auto-stops
-      after 5 minutes.
-- [ ] A click becomes the UI Automation element under the pointer: window title, process,
-      control name and type. Clicks on unnamed elements fall back to the OCR word there.
-- [ ] Typing is not logged keystroke by keystroke: when focus leaves a field, its final
+      after 5 minutes. Input injected by software is ignored.
+- [x] A click becomes the UI Automation element under the pointer: window title, process,
+      control name and type. Clicks on unnamed elements are left out (noted in the review); OCR fallback not built.
+- [x] Typing is not logged keystroke by keystroke: when focus leaves a field, its final
       text is read once (Value pattern). Password fields, private windows, shells, browsers,
       chat/mail apps and Navya itself are skipped entirely (recorded as "skipped").
-- [ ] Allowlisted keys and shortcuts (the `desktop.press_keys` list) are recorded; any
+- [x] Allowlisted keys and shortcuts (the `desktop.press_keys` list) are recorded; any
       other shortcut is dropped.
 - [x] Testable core: the recorder consumes an event stream, so tests feed fake events.
 
 ### 8.2 From demonstration to draft skill
 - [x] Merge noise: repeated clicks, focus hops, empty typing; collapse into steps.
-- [ ] Launch step from the recorded process (Start menu app id or exe path) when the app
+- [x] Launch step from the recorded process (Start menu app id or exe path) when the app
       was opened during the demonstration.
 - [x] Parameters: each typed value becomes a `{parameter}`; the user names them in review
       (default `text`, `text2`, ...). Literal values the user keeps stay literal.
-- [ ] Write `skills/<name>/skill.toml` as a **disabled draft** with triggers, playbook,
+- [x] Write `skills/<name>/skill.toml` as a **disabled draft** with triggers, playbook,
       `[[apps]]` and one recipe; reuse `skill_learn` helpers and the SHA-256 trust pin so
       enabling stays an explicit `navya skills enable`.
 

@@ -672,6 +672,77 @@ def scheduler(
 
 
 @app.command()
+def teach(
+    name: Annotated[str, typer.Argument(help="Name for the new skill, e.g. log-hours.")],
+) -> None:
+    """Show Navya a task once; it drafts a skill you review and enable."""
+
+    import re
+    import time as clock
+
+    from navya.privacy import is_private
+    from navya.skill_learn import start_menu_app
+    from navya.teach import TeachError, build_steps, save_taught_skill
+    from navya.teach_recorder import record_with_bar
+    from navya.tools.desktop import APP_PROCESSES, PywinautoBackend, WindowInfo
+
+    root = skills_root()
+    if not re.match(r"^[a-z0-9][a-z0-9-]{1,39}$", name):
+        raise typer.BadParameter("Use lowercase letters, digits and dashes, e.g. log-hours.")
+    if (root / name).exists():
+        raise typer.BadParameter(f"A skill named {name!r} already exists.")
+    backend = PywinautoBackend()
+    open_before = {w.process.casefold() for w in backend.windows()}
+    console.print(
+        "Navya will watch you do the task once. It keeps only: clicks on named buttons and "
+        "fields, the final text of fields you type in (never password fields), and shortcut "
+        "keys like Enter, Tab or Ctrl+S. Chat and mail apps, browsers, terminals and private "
+        "windows are ignored. Press Esc twice when you are done.", markup=False)
+    for left in (3, 2, 1):
+        console.print(f"Starting in {left}...", markup=False)
+        clock.sleep(1)
+    recorder = record_with_bar(backend)
+    steps, skipped = build_steps(
+        recorder.events, private=lambda t: is_private(WindowInfo(0, t.window_title, t.process)))
+    for note in skipped:
+        if "Navya itself" not in note:
+            console.print(f"  (left out) {note}", markup=False)
+    if not steps:
+        console.print("Nothing Navya may repeat was recorded; no skill was made.", markup=False)
+        raise typer.Exit(code=1)
+    console.print("Navya saw:", markup=False)
+    for number, step in enumerate(steps, start=1):
+        console.print(f"  {number}. {step.describe()}", markup=False)
+    typed = [n for n, s in enumerate(steps, start=1) if s.kind == "type"]
+    literal: set[int] = set()
+    if typed:
+        answer = typer.prompt(
+            f"Typed text in steps {', '.join(map(str, typed))} becomes a value you give each "
+            "time. Step numbers to keep exactly as typed instead (or Enter for none)",
+            default="", show_default=False)
+        literal = {int(n) - 1 for n in re.findall(r"\d+", answer) if int(n) in typed}
+    description = typer.prompt("Describe the skill in a few words", default=name.replace("-", " "))
+    first = steps[0].process.casefold()
+    builtin = any(first in procs for procs in APP_PROCESSES.values())
+    open_first = typer.confirm(f"Start by opening the app ({first})?",
+                               default=builtin or first not in open_before)
+    apps: dict[str, tuple[str, str]] = {}
+    for step in steps:
+        process = step.process.casefold()
+        if process in apps or any(process in procs for procs in APP_PROCESSES.values()):
+            continue
+        found = start_menu_app(step.window_title.rsplit(" - ", 1)[-1])
+        apps[process] = found or (process.removesuffix(".exe"), process)
+    try:
+        folder = save_taught_skill(root, name, description, steps, apps, literal, open_first)
+    except TeachError as exc:
+        console.print(f"Not saved: {exc}", markup=False)
+        raise typer.Exit(code=1) from exc
+    console.print(f"Draft skill written to {folder / 'skill.toml'} (not enabled).", markup=False)
+    console.print(f"Review it, then turn it on with: navya skills enable {name}", markup=False)
+
+
+@app.command()
 def agent(
     goal: Annotated[str, typer.Argument(help="The task for the AI agent.")],
     model: Annotated[str, typer.Option("--model", help="ollama (local), cloud or nvidia.")] = "ollama",

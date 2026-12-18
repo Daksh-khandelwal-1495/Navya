@@ -118,6 +118,11 @@ def build_steps(
             reason = "the control has no name"
         if reason is not None:
             kind = {Clicked: "click", Typed: "typing", Pressed: "key"}[type(event)]
+            last = steps[-1] if steps else None
+            if (isinstance(event, Typed) and last is not None and last.kind == "click"
+                    and last.window_title == target.window_title
+                    and last.control_name == target.control_name):
+                steps.pop()  # the click only put focus in the field that was left out
             skipped.append(f"{kind} in {target.window_title or target.process} skipped: {reason}")
             continue
         last = steps[-1] if steps else None

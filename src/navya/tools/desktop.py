@@ -414,6 +414,22 @@ class PywinautoBackend:
         except Exception:  # noqa: BLE001 - nothing readable under the pointer
             return None
 
+    def element_at(self, x: int, y: int) -> dict[str, Any] | None:
+        """The control at a screen point, its window, and whether it is a password field."""
+
+        try:
+            return cast(dict[str, Any] | None, self._uia_call(lambda: _pywinauto_element_at(x, y)))
+        except Exception:  # noqa: BLE001 - nothing readable there
+            return None
+
+    def focused_element(self) -> dict[str, Any] | None:
+        """The control with keyboard focus, its window, and whether it is a password field."""
+
+        try:
+            return cast(dict[str, Any] | None, self._uia_call(_pywinauto_focused_element))
+        except Exception:  # noqa: BLE001 - nothing focused or readable
+            return None
+
     def find_text(self, handle: int, text: str) -> tuple[str, tuple[int, int, int, int]] | None:
         if self._busy(handle):
             from types import SimpleNamespace
@@ -511,22 +527,47 @@ class PywinautoBackend:
 
 
 def _pywinauto_pointer_element() -> dict[str, Any] | None:
-    from pywinauto import Desktop
-
     from navya.takeover import cursor_position
 
-    x, y = cursor_position()
-    element = top = None
+    return _pywinauto_element_at(*cursor_position())
+
+
+def _describe_element(element: Any) -> dict[str, Any]:
+    top = element.top_level_parent()
+    try:
+        password = bool(element.element_info.element.CurrentIsPassword)
+    except Exception:  # noqa: BLE001 - not reported: treat as not a password field
+        password = False
+    return {"name": str(element.element_info.name or ""),
+            "control_type": str(element.element_info.control_type),
+            "window": _window_info(int(top.handle)), "password": password}
+
+
+def _pywinauto_element_at(x: int, y: int) -> dict[str, Any] | None:
+    from pywinauto import Desktop
+
+    element = None
     try:
         element = Desktop(backend="uia").from_point(x, y)
-        top = element.top_level_parent()
-        return {"name": str(element.element_info.name or ""),
-                "control_type": str(element.element_info.control_type),
-                "window": _window_info(int(top.handle))}
+        return _describe_element(element)
     finally:
         # Release COM wrappers on the thread that created them; a later GC on
         # another thread would call IUnknown::Release across apartments.
-        element = top = None
+        element = None
+        gc.collect()
+
+
+def _pywinauto_focused_element() -> dict[str, Any] | None:
+    from pywinauto.controls.uiawrapper import UIAWrapper  # type: ignore[import-untyped]
+    from pywinauto.uia_defines import IUIA  # type: ignore[import-untyped]
+    from pywinauto.uia_element_info import UIAElementInfo  # type: ignore[import-untyped]
+
+    element = None
+    try:
+        element = UIAWrapper(UIAElementInfo(IUIA().iuia.GetFocusedElement()))
+        return _describe_element(element)
+    finally:
+        element = None
         gc.collect()
 
 

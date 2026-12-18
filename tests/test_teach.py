@@ -202,3 +202,10 @@ def test_a_taught_skill_replays_with_new_values_through_the_gates(tmp_path: Path
     assert env.desktop.saved_as == ["status-week-52"]
     assert outcome.state.value == "completed"
     assert "desktop.type_text" in env.approvals  # replayed steps still ask, one by one or batched
+
+
+def test_a_click_into_a_left_out_password_field_is_dropped_too() -> None:
+    pin = sheet("PIN", "Edit", password=True)
+    steps, skipped = build_steps([Clicked(pin), Typed(pin, ""), Clicked(sheet("Save"))])
+    assert [s.control_name for s in steps] == ["Save"]
+    assert "password field" in skipped[0]

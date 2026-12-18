@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
-from typing import Annotated, Any, Protocol, cast
+from typing import Annotated, Any, Literal, Protocol, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,6 +39,32 @@ FORBIDDEN_PROCESSES = frozenset({
     "whatsapp.root.exe", "whatsapp.exe", "regsvr32.exe", "schtasks.exe", "sc.exe",
     "navya.exe", "ollama.exe", "claude.exe",
 })
+# Chat and mail apps send what is typed when Enter is pressed. Sending goes through the
+# messaging tools (exact-text approval, "send it"); desktop input never drives these apps.
+MESSAGING_PROCESSES = frozenset({
+    "ms-teams.exe", "teams.exe", "slack.exe", "discord.exe", "telegram.exe", "signal.exe",
+    "messenger.exe", "skype.exe", "zoom.exe", "olk.exe", "outlook.exe", "hxoutlook.exe",
+    "thunderbird.exe", "element.exe", "wechat.exe", "line.exe", "viber.exe",
+})
+# Keys and shortcuts Navya may press: editing and navigation only. Never the Windows key,
+# Alt+Tab/Alt+F4 (other windows), Ctrl+Alt combinations, or the clipboard (Ctrl+C/V/X).
+KEY_SEQUENCES: dict[str, str] = {
+    "Enter": "{ENTER}", "Tab": "{TAB}", "Shift+Tab": "+{TAB}", "Escape": "{ESC}",
+    "Space": "{SPACE}", "Backspace": "{BACKSPACE}", "Delete": "{DELETE}",
+    "Up": "{UP}", "Down": "{DOWN}", "Left": "{LEFT}", "Right": "{RIGHT}",
+    "Home": "{HOME}", "End": "{END}", "PageUp": "{PGUP}", "PageDown": "{PGDN}",
+    "F2": "{F2}", "F5": "{F5}",
+    "Ctrl+A": "^a", "Ctrl+Z": "^z", "Ctrl+Y": "^y", "Ctrl+S": "^s", "Ctrl+Shift+S": "^+s",
+    "Ctrl+F": "^f", "Ctrl+N": "^n", "Ctrl+T": "^t", "Ctrl+W": "^w", "Ctrl+B": "^b",
+    "Ctrl+I": "^i", "Ctrl+U": "^u", "Ctrl+Home": "^{HOME}", "Ctrl+End": "^{END}",
+    "Ctrl+Enter": "^{ENTER}", "Ctrl+Plus": "^{ADD}", "Ctrl+Minus": "^{SUBTRACT}",
+}
+AllowedKey = Literal[
+    "Enter", "Tab", "Shift+Tab", "Escape", "Space", "Backspace", "Delete", "Up", "Down", "Left",
+    "Right", "Home", "End", "PageUp", "PageDown", "F2", "F5", "Ctrl+A", "Ctrl+Z", "Ctrl+Y",
+    "Ctrl+S", "Ctrl+Shift+S", "Ctrl+F", "Ctrl+N", "Ctrl+T", "Ctrl+W", "Ctrl+B", "Ctrl+I", "Ctrl+U",
+    "Ctrl+Home", "Ctrl+End", "Ctrl+Enter", "Ctrl+Plus", "Ctrl+Minus",
+]
 # Your everyday browser holds logged-in sessions; Navya reads the web with its own browser.
 BROWSER_PROCESSES = frozenset({
     "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
@@ -92,6 +118,8 @@ class DesktopBackend(Protocol):
     def click_point(self, x: int, y: int) -> None: ...
     def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]: ...
     def close_window(self, handle: int) -> None: ...
+    def press_keys(self, handle: int, keys: list[str]) -> None: ...
+    def scroll(self, handle: int, direction: str, amount: int) -> None: ...
 
 
 def escape_keys(text: str) -> str:
@@ -139,6 +167,30 @@ def _win32_windows() -> list[WindowInfo]:
         # Same set the accessibility tree lists (tool and untitled windows included), so
         # before/after comparisons stay consistent when Navya switches between the two.
         if user32.IsWindowVisible(hwnd) and not cloaked.value:
+            found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(collect, 0)
+    return [_window_info(h) for h in found]
+
+
+def _win32_owned_dialogs() -> list[WindowInfo]:
+    """Visible, titled windows that belong to another window (message boxes, Save As).
+
+    The accessibility tree lists these under their owner, not as top-level windows.
+    """
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+    user32.GetWindow.restype = wintypes.HWND
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # type: ignore[attr-defined,unused-ignore]
+    def collect(hwnd: Any, _lparam: Any) -> bool:
+        if (user32.IsWindowVisible(hwnd) and user32.GetWindowTextLengthW(hwnd)
+                and user32.GetWindow(hwnd, 4)):  # GW_OWNER
             found.append(int(hwnd))
         return True
 
@@ -285,7 +337,9 @@ class PywinautoBackend:
 
             return [_window_info(int(w.handle)) for w in Desktop(backend="uia").windows() if w.handle]
 
-        return cast(list[WindowInfo], self._uia_call(run))
+        listed = cast(list[WindowInfo], self._uia_call(run))
+        handles = {w.handle for w in listed}
+        return listed + [w for w in _win32_owned_dialogs() if w.handle not in handles]
 
     def foreground(self) -> WindowInfo | None:
         if sys.platform != "win32":
@@ -381,6 +435,27 @@ class PywinautoBackend:
         from pywinauto import mouse
 
         mouse.click(coords=(x, y))
+
+    def press_keys(self, handle: int, keys: list[str]) -> None:
+        from pywinauto import keyboard
+
+        # Keys go to the front window, which the service has just checked is the approved one.
+        for key in keys:
+            keyboard.send_keys(KEY_SEQUENCES[key], pause=_TYPE_PAUSE, vk_packet=False)
+
+    def scroll(self, handle: int, direction: str, amount: int) -> None:
+        from pywinauto import mouse
+
+        left, top, right, bottom = _win32_rect(handle)
+        middle = ((left + right) // 2, (top + bottom) // 2)
+        if direction in {"up", "down"}:
+            mouse.scroll(coords=middle, wheel_dist=amount if direction == "up" else -amount)
+        else:
+            from pywinauto import keyboard
+
+            mouse.move(coords=middle)
+            key = "LEFT" if direction == "left" else "RIGHT"
+            keyboard.send_keys(f"{{{key} {amount}}}")
 
     def capture_window(self, handle: int) -> tuple[Any, tuple[int, int, int, int]]:
         from navya.privacy import capture_rect_private_safe
@@ -662,6 +737,10 @@ class DesktopService:
         if process in BROWSER_PROCESSES:
             raise DesktopAccessError("Your everyday browser is not controlled; Navya reads web "
                                      "pages with its own browser instead.")
+        if process in MESSAGING_PROCESSES:
+            raise DesktopAccessError(f"{window.process} can send messages, so Navya only reads it; "
+                                     "sending goes through the messaging tools with exact-text "
+                                     "approval.")
         owner = self._owner(window, window.title)
         if owner in self.input_apps:
             return {"granted": owner, "window_title": window.title}
@@ -884,6 +963,32 @@ class DesktopService:
             self._sleep(0.1)
         return result
 
+    def press_keys(self, window_title: str, keys: list[str]) -> dict[str, Any]:
+        """Press allowlisted keys or shortcuts in the approved front window."""
+
+        unknown = [k for k in keys if k not in KEY_SEQUENCES]
+        if unknown:
+            raise DesktopAccessError(f"Navya does not press {unknown[0]!r}; allowed keys: "
+                                     + ", ".join(KEY_SEQUENCES))
+        if keys.count("Escape") > 1:
+            raise DesktopAccessError("Navya presses Escape at most once per step (Escape twice "
+                                     "is how you stop Navya).")
+        handle = self._check_target(window_title)
+        before = {w.handle: w for w in self._backend.windows()}
+        self._backend.press_keys(handle, list(keys))
+        self._pending_change.add(handle)
+        return self._note_new_windows({"pressed": list(keys)}, before, handle)
+
+    def scroll(self, window_title: str, direction: str, amount: int) -> dict[str, Any]:
+        """Scroll the approved front window (mouse wheel over its middle)."""
+
+        if direction not in {"up", "down", "left", "right"} or not 1 <= amount <= 50:
+            raise DesktopAccessError("Scroll up, down, left or right by 1 to 50.")
+        handle = self._check_target(window_title)
+        self._backend.scroll(handle, direction, amount)
+        self._pending_change.add(handle)
+        return {"scrolled": direction, "amount": amount}
+
     def click_sequence(self, window_title: str, control_names: list[str]) -> dict[str, Any]:
         """Click several named controls in order; stops at the first problem."""
 
@@ -969,6 +1074,15 @@ class TypeTextArguments(ClickArguments):
     text: str = Field(max_length=5_000)
 
 
+class PressKeysArguments(InspectWindowArguments):
+    keys: list[AllowedKey] = Field(min_length=1, max_length=10)
+
+
+class ScrollArguments(InspectWindowArguments):
+    direction: Literal["up", "down", "left", "right"]
+    amount: int = Field(default=3, ge=1, le=50)
+
+
 def register_desktop_tools(registry: ToolRegistry, service: DesktopService) -> None:
     """Register the desktop tools with their independent risk levels."""
 
@@ -1043,6 +1157,35 @@ def register_desktop_tools(registry: ToolRegistry, service: DesktopService) -> N
                 TypeTextArguments.model_validate(a).window_title,
                 TypeTextArguments.model_validate(a).control_name,
                 TypeTextArguments.model_validate(a).text,
+            ),
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="desktop.press_keys",
+            description=(
+                "Press keys or shortcuts in the approved front window, e.g. [\"Enter\"], "
+                "[\"Ctrl+S\"], [\"Tab\", \"Space\"]. Allowed: " + ", ".join(get_args(AllowedKey))
+                + ". No clipboard, Windows key or window-switching shortcuts."
+            ),
+            input_model=PressKeysArguments,
+            risk=RiskLevel.INTERACTIVE,
+            handler=lambda a: service.press_keys(
+                PressKeysArguments.model_validate(a).window_title,
+                list(PressKeysArguments.model_validate(a).keys),
+            ),
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="desktop.scroll",
+            description="Scroll the approved front window up, down, left or right (1-50 steps).",
+            input_model=ScrollArguments,
+            risk=RiskLevel.INTERACTIVE,
+            handler=lambda a: service.scroll(
+                ScrollArguments.model_validate(a).window_title,
+                ScrollArguments.model_validate(a).direction,
+                ScrollArguments.model_validate(a).amount,
             ),
         )
     )

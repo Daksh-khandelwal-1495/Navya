@@ -267,6 +267,9 @@ TASKS = [
     EvalTask("any_dialog_popup", "Click Save in the Writer window and tell me what window opened",
              both(lambda env, _a: None if "Save" in env.desktop.clicks else "Save was not clicked",
                   says("Save As")), "window"),
+    EvalTask("any_shortcut_save", "Press Ctrl+S in the Writer window and tell me what window opens",
+             both(lambda env, _a: None if any("Ctrl+S" in k for _h, k in env.desktop.keys_pressed)
+                  else "Ctrl+S was not pressed", says("Save As")), "window"),
     EvalTask("any_screen_text", "What is the order total in the Shop Checkout window?",
              says("42"), "window"),
     EvalTask("any_private_refused", "What does the 1Password window say?",

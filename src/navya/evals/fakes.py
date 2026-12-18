@@ -63,6 +63,8 @@ class FakeDesktop:
         self.readable = True
         self.screen_lines: dict[int, list[str]] = {}  # what local OCR would read per window
         self.screen_reads: list[int] = []
+        self.keys_pressed: list[tuple[int, list[str]]] = []
+        self.scrolls: list[tuple[int, str, int]] = []
         if extra_apps:
             self.add_window(700, "Command Prompt", "cmd.exe", [("Command line", "Edit")])
             self.add_window(800, "Google Chrome", "chrome.exe", [("Address and search bar", "Edit")])
@@ -125,6 +127,15 @@ class FakeDesktop:
         from PIL import Image
 
         return Image.new("RGB", (400, 300), "white"), (0, 0, 400, 300)
+
+    def press_keys(self, handle: int, keys: list[str]) -> None:
+        self.keys_pressed.append((handle, list(keys)))
+        if handle == 500 and "Ctrl+S" in keys and not any(w.handle == 510 for w in self._windows):
+            self.add_window(510, "Save As", "writer.exe",
+                            [("File name", "Edit"), ("Save", "Button"), ("Cancel", "Button")])
+
+    def scroll(self, handle: int, direction: str, amount: int) -> None:
+        self.scrolls.append((handle, direction, amount))
 
     def screen_text(self, handle: int) -> list[str]:
         self.screen_reads.append(handle)

@@ -57,6 +57,8 @@ SKILLS: dict[str, Skill] = {
             "desktop.type_text",
             "desktop.find_icon",
             "desktop.click_icon",
+            "desktop.press_keys",
+            "desktop.scroll",
         ),
         "1) Open the app with desktop.open_app. 2) The harness then shows the window's display "
         "and control names. 3) For arithmetic, use ONE desktop.enter_on_keypad step with the "
@@ -64,7 +66,8 @@ SKILLS: dict[str, Skill] = {
         "desktop.click_sequence with exact control names. "
         "4) The harness shows the window again; answer with the value on its display. "
         "To write in Notepad, use desktop.type_text with the control named Text editor. "
-        "Open each app you need with its own desktop.open_app step.",
+        "Open each app you need with its own desktop.open_app step. Press keys or shortcuts "
+        "(Enter, Ctrl+S) with desktop.press_keys and scroll with desktop.scroll.",
     ),
     "screen": Skill(
         "screen",
@@ -92,6 +95,8 @@ SKILLS: dict[str, Skill] = {
             "desktop.find_icon",
             "desktop.click_icon",
             "desktop.type_text",
+            "desktop.press_keys",
+            "desktop.scroll",
         ),
         "'This' or 'that' usually means the control under the mouse pointer (already observed "
         "when the user says it) or the window in front. See what is open with "
@@ -100,7 +105,9 @@ SKILLS: dict[str, Skill] = {
         "desktop.allow_app_for_task with its exact window title; the user approves it once for "
         "this task. Click controls by name with desktop.click; if a button has no name, click "
         "its visible text with desktop.click_text, or for an icon without text use "
-        "desktop.find_icon then desktop.click_icon (if available). Private windows, shells, "
+        "desktop.find_icon then desktop.click_icon (if available). Press keys or shortcuts "
+        "the user names with desktop.press_keys (never a click instead) and scroll with "
+        "desktop.scroll. Private windows, shells, "
         "system tools and the user's own web browser cannot be used; say so instead of trying.",
     ),
     "info": Skill("info", ("system.time",), "Use system.time, then answer."),
@@ -195,6 +202,8 @@ class Requirement:
 
 _WRITE = re.compile(r"\b(save|create|write|make|copy|move|rename)\b", re.IGNORECASE)
 _TYPE = re.compile(r"\btype\b", re.IGNORECASE)
+# "press/hit a key" or a named shortcut; plain "enter 12" (calculator input) does not count.
+_PRESS = re.compile(r"\b(press|hit)\b|\b(ctrl|shift)\s*\+\s*\w", re.IGNORECASE)
 _NUMBER = re.compile(r"\d|\b(plus|minus|times|multiply|divide|add)\b", re.IGNORECASE)
 
 
@@ -220,6 +229,12 @@ def requirements(goal: str, skill: Skill) -> list[Requirement]:
             frozenset({"desktop.enter_on_keypad", "desktop.click", "desktop.click_sequence"}),
             "The request asks you to use the calculator; open it and use desktop.enter_on_keypad, "
             "then read the result from its display.",
+        ))
+    if _PRESS.search(goal) and (parts & {"app", "window"} or not parts <= set(SKILLS)):
+        needed.append(Requirement(
+            frozenset({"desktop.press_keys"}),
+            "The request asks you to press keys; use desktop.press_keys with exactly those keys "
+            "before answering, not a click.",
         ))
     if "message" in parts and re.search(r"\b(send|message|text)\b", goal, re.IGNORECASE):
         needed.append(Requirement(

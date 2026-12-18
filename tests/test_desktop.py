@@ -430,3 +430,13 @@ def test_the_visible_one_of_several_same_named_controls_is_clicked(monkeypatch) 
     monkeypatch.setattr(backend, "_window", lambda handle: window)
     backend.click(1, "Save")
     assert invoked == ["Save"]
+
+
+def test_owned_dialogs_are_listed_alongside_top_level_windows(monkeypatch) -> None:
+    from navya.tools import desktop
+
+    main = WindowInfo(1, "Form", "app.exe")
+    dialog = WindowInfo(2, "Submitted", "app.exe")
+    monkeypatch.setattr(desktop.PywinautoBackend, "_uia_call", staticmethod(lambda fn, **_: [main]))
+    monkeypatch.setattr(desktop, "_win32_owned_dialogs", lambda: [dialog, main])
+    assert desktop.PywinautoBackend().windows() == [main, dialog]

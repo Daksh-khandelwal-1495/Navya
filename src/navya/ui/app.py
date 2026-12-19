@@ -20,10 +20,12 @@ from navya.approvals import ApprovalRequest
 from navya.config import Settings
 from navya.history import TaskHistory
 from navya.memory import MemoryStore
+from navya.prefs import POINTER_SPEEDS, Preferences
 from navya.schedule import ScheduleStore, brief, describe
 from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
 from navya.spotlight import Spotlight, spotlight_enabled
+from navya.tools.desktop import set_pointer_speed
 from navya.ui.chat import ChatView, friendly
 from navya.ui.notice import Notice
 from navya.ui.palette import (
@@ -40,6 +42,7 @@ from navya.ui.palette import (
 from navya.ui.palette import current as C
 from navya.ui.palette import dark_title_bar as _dark_title_bar
 from navya.ui.session import MODES, UiSession, default_mode
+from navya.ui.settings_panel import SettingsPanel
 from navya.voice import listen_once
 
 FONT = "Segoe UI"
@@ -216,11 +219,14 @@ class NavyaApp:
         self.conversation = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root, value="Ready.")
         self._prefs_path = settings.data_dir / "ui.json"
+        self.prefs = Preferences(self._prefs_path)
+        self.settings_panel: SettingsPanel | None = None
         self.theme = "dark"
         set_theme("dark")  # widgets are made dark, then switched if you chose light
         self._busy = False
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self._build()
+        self._apply_prefs()
         from navya.ui.quickbar import QuickBar
 
         self.quickbar = QuickBar(root, submit=self.quick_submit, open_main=self.show_main,
@@ -243,6 +249,14 @@ class NavyaApp:
                     self.status.set(f"Ready. Press {hotkey.title()} anywhere to call Navya.")
             except ValueError as exc:
                 self.status.set(f"Shortcut not set: {exc}")
+        self.tray = None
+        if hotkey and os.environ.get("NAVYA_TRAY", "1") != "0":
+            from navya.ui.tray import TrayIcon
+
+            icon = Path(__file__).resolve().parents[3] / "assets" / "navya.ico"
+            tray = TrayIcon(lambda action: self._events.put(("tray", action)), icon)
+            if tray.start():
+                self.tray = tray
         self._quick_hotkey = None
         quick = os.environ.get("NAVYA_QUICKBAR_HOTKEY", "ctrl+alt+b") if hotkey else ""
         if quick:
@@ -260,7 +274,26 @@ class NavyaApp:
                 self.status.set(f"Quick bar shortcut not set: {exc}")
         self._poll()
 
+    def tray_action(self, action: str) -> None:
+        """A choice from the tray icon's menu."""
+
+        if action == "open":
+            self.show_main()
+        elif action == "quickbar":
+            self.toggle_quickbar()
+        elif action == "stop":
+            self.session.stop()
+        elif action == "settings":
+            self.show_main()
+            self.open_settings()
+        elif action == "quit":
+            self.root.quit()  # main() closes everything once the loop ends
+
     def close(self) -> None:
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            tray.stop()
+            self.tray = None
         bar_listener = getattr(self, "_quick_hotkey", None)
         if bar_listener is not None:
             bar_listener.stop()
@@ -606,6 +639,8 @@ class NavyaApp:
         self.teach_button.pack(side="left", padx=(6, 0))
         self.badge = tk.Label(header, font=(FONT, 9, "bold"), padx=12, pady=4)
         self.badge.pack(side="right")
+        self.settings_button = ttk.Button(header, text="⚙", width=3, command=self.open_settings)
+        self.settings_button.pack(side="right", padx=(0, 10))
         self.theme_button = ttk.Button(header, text="☀  Light", command=self.toggle_theme)
         self.theme_button.pack(side="right", padx=(0, 10))
         self.xray_button = ttk.Button(header, text="Privacy X-Ray", command=self.open_xray)
@@ -761,19 +796,43 @@ class NavyaApp:
 
     # ----- theme --------------------------------------------------------
     def _saved_theme(self) -> str:
-        try:
-            saved = json.loads(self._prefs_path.read_text(encoding="utf-8")).get("theme")
-        except (OSError, ValueError, AttributeError):
-            saved = None
-        return saved if saved in THEMES else os.environ.get("NAVYA_THEME", "dark")
+        if self._prefs_path.exists():
+            return self.prefs.theme
+        env = os.environ.get("NAVYA_THEME", "dark")
+        return env if env in THEMES else "dark"
 
     def toggle_theme(self) -> None:
         self.set_ui_theme("light" if self.theme == "dark" else "dark")
-        try:
-            self._prefs_path.parent.mkdir(parents=True, exist_ok=True)
-            self._prefs_path.write_text(json.dumps({"theme": self.theme}), encoding="utf-8")
-        except OSError:
-            pass
+        self.prefs.update(theme=self.theme)
+
+    # ----- settings -----------------------------------------------------
+    def _apply_prefs(self) -> None:
+        """Hand your saved choices to the parts that use them."""
+
+        self.session.instructions = self.prefs.instructions
+        self.session.auto_resume = 3.0 if self.prefs.auto_resume else None
+        set_pointer_speed(POINTER_SPEEDS[self.prefs.pointer_speed])
+
+    def open_settings(self) -> None:
+        if self.settings_panel is not None:
+            self.settings_panel.window.lift()
+            return
+        shortcuts = ("Ctrl+Alt+N calls Navya and listens · "
+                     f"{os.environ.get('NAVYA_QUICKBAR_HOTKEY', 'ctrl+alt+b').title()} opens the "
+                     "quick bar · Esc twice stops a task · moving the mouse takes over")
+
+        def forget() -> int:
+            facts = self._memory.all()
+            for fact in facts:
+                self._memory.forget(fact)
+            self._refresh_memory()
+            return len(facts)
+
+        def closed() -> None:
+            self.settings_panel = None
+
+        self.settings_panel = SettingsPanel(self.root, self.prefs, self._apply_prefs, forget,
+                                            self.confirm, closed, shortcuts)
 
     def set_ui_theme(self, name: str) -> None:
         if name == self.theme:
@@ -1094,7 +1153,6 @@ class NavyaApp:
     def _approval_window(
         self, request: ApprovalRequest, answered: threading.Event | None = None
     ) -> bool:
-        import json
 
         window = tk.Toplevel(self.root, bg=BG)
         window.title("Approve this action?")
@@ -1219,6 +1277,8 @@ class NavyaApp:
                     self.summon()
                 elif kind == "quickbar":
                     self.toggle_quickbar()
+                elif kind == "tray":
+                    self.tray_action(value)
                 elif kind == "fill":
                     self._fill(value)
                 elif kind == "conversation_end":

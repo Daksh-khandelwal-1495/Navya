@@ -76,8 +76,12 @@ class TakeoverMonitor:
         cursor: Callable[[], tuple[int, int]] = cursor_position,
         esc_down: Callable[[], bool] = escape_down,
         clock: Callable[[], float] = time.monotonic,
+        auto_resume: float | None = None,
     ) -> None:
         self.token, self.notify = token, notify
+        self.auto_resume = auto_resume  # seconds of stillness before carrying on (None: never)
+        self._paused_by_mouse = False
+        self._still_since = 0.0
         self._cursor, self._esc_down, self._clock = cursor, esc_down, clock
         self._expected: tuple[int, int] | None = None
         self._esc_was_down = False
@@ -106,9 +110,25 @@ class TakeoverMonitor:
             return
         moved = max(abs(position[0] - self._expected[0]), abs(position[1] - self._expected[1]))
         self._expected = position
+        now = self._clock()
+        if self._paused_by_mouse:
+            if not self.token.paused:
+                self._paused_by_mouse = False  # you pressed Resume yourself
+            elif moved > _JITTER:
+                self._still_since = now
+            elif self.auto_resume is not None and now - self._still_since >= self.auto_resume:
+                self._paused_by_mouse = False
+                self.token.resume()
+                self.notify("You stopped moving the mouse, so I'll carry on.")
+            return
         if moved > _JITTER and not self.token.paused:
             self.token.pause()
-            self.notify("Paused: you moved the mouse, so you have control. Resume when ready.")
+            self._paused_by_mouse, self._still_since = True, now
+            if self.auto_resume is None:
+                self.notify("Paused: you moved the mouse, so you have control. Resume when ready.")
+            else:
+                self.notify(f"Paused: you moved the mouse, so you have control. I'll carry on "
+                            f"{self.auto_resume:g} s after you stop.")
 
     def start(self, interval: float = 0.05) -> None:
         def loop() -> None:

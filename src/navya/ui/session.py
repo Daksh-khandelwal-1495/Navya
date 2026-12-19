@@ -55,6 +55,8 @@ class UiSession:
         self.last_receipt_data: Any = None
         self._token: CancellationToken | None = None
         self._running = False
+        self.instructions = ""  # your custom instructions (Settings)
+        self.auto_resume: float | None = None  # carry on this long after a takeover
         self.history: list[dict[str, str]] = []
         self.last_answer = ""
 
@@ -133,7 +135,8 @@ class UiSession:
         if live and os.environ.get("NAVYA_TAKEOVER", "1") != "0":
             from navya.takeover import TakeoverMonitor
 
-            watcher = TakeoverMonitor(self._token, notify=lambda m: self.emit(m, "warning"))
+            watcher = TakeoverMonitor(self._token, notify=lambda m: self.emit(m, "warning"),
+                                      auto_resume=self.auto_resume)
             watcher.start()
         self._running = True
         try:
@@ -178,7 +181,8 @@ class UiSession:
             model_label = receipt_model_label(model)
             if name == "cloud":
                 self.emit("Your task and tool results are sent to a remote model.", "warning")
-            outcome = Agent(model, controller, infos).run(goal, self._token, history=self.history)
+            outcome = Agent(model, controller, infos, instructions=self.instructions).run(
+                goal, self._token, history=self.history)
             plan, result, answer = outcome.plan, outcome.as_result(), outcome.answer
             self.history = [*self.history, {"request": goal, "answer": answer or (outcome.error or "")}][-5:]
         cli._finish_screenshots(shots, before, keep=False)

@@ -126,12 +126,12 @@ OpenAI's Skydive help page (learn.chatgpt.com) adds details the launch coverage 
    at its next turn as a note from you ("use the other file", "stop after this one").
 3. **Quick bar** — done 2026-12-19 (Ctrl+Alt+B): a slim bar at the top edge of the screen (a hotkey or the tray) to type or
    speak a request without opening the full window; replies appear as a bubble under it.
-4. **Auto-resume after takeover (opt-in):** when you stop moving the mouse, a 3-second
+4. **Auto-resume after takeover (opt-in)** — done 2026-12-19: when you stop moving the mouse, a 3-second
    countdown, then Navya carries on; any movement restarts it.
-5. **Settings panel:** custom instructions (rules every plan follows), pointer speed (Navya's
+5. **Settings panel** — done 2026-12-19 (model choice stays in the window's mode buttons): custom instructions (rules every plan follows), pointer speed (Navya's
    pointer glides visibly to each target so you can follow and steer), the model choice, and
    "forget everything".
-6. **Tray icon:** open, quick bar, stop, settings, quit.
+6. **Tray icon** — done 2026-12-19 (pywin32, no new dependency): open, quick bar, stop, settings, quit.
 
 Order: 9.1 first (it reuses Spotlight and the any-app readers, and is the most visible
 demo), then 9.2 and 9.3 together (they share the follow-up path), then 9.4 to 9.6.

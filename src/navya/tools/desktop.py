@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes
 import gc
 import re
 import subprocess
@@ -79,6 +81,41 @@ KEYPAD: dict[str, str] = {
     "/": "Divide by", "÷": "Divide by", "=": "Equals", ".": "Decimal separator",
 }
 _CREDENTIAL_WORDS = re.compile(r"pass(word|phrase)?|pin\b|secret|token|credential|cvv|ssn", re.IGNORECASE)
+
+
+_GLIDE = {"seconds": 0.25}  # how long Navya's pointer takes to reach a target
+
+
+def set_pointer_speed(seconds: float) -> None:
+    _GLIDE["seconds"] = max(0.0, min(seconds, 2.0))
+
+
+def glide_path(start: tuple[int, int], end: tuple[int, int], seconds: float,
+               fps: int = 60) -> list[tuple[int, int]]:
+    """Points for a smooth (ease-out) move from start to end; just the end when instant."""
+
+    frames = int(seconds * fps)
+    if frames <= 1:
+        return [end]
+    path = []
+    for n in range(1, frames + 1):
+        t = 1 - (1 - n / frames) ** 3
+        path.append((round(start[0] + (end[0] - start[0]) * t),
+                     round(start[1] + (end[1] - start[1]) * t)))
+    return path
+
+
+def _glide_to(x: int, y: int) -> None:
+    """Move the real pointer visibly to (x, y) so you can follow and steer."""
+
+    seconds = _GLIDE["seconds"]
+    if seconds <= 0 or sys.platform != "win32":
+        return
+    point = ctypes.wintypes.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(point))  # type: ignore[attr-defined,unused-ignore]
+    for px, py in glide_path((point.x, point.y), (x, y), seconds):
+        ctypes.windll.user32.SetCursorPos(px, py)  # type: ignore[attr-defined,unused-ignore]
+        time.sleep(1 / 60)
 
 
 def _wait_for_click(rect: tuple[int, int, int, int], timeout: float) -> bool:
@@ -404,6 +441,11 @@ class PywinautoBackend:
         def run() -> None:
             target = self._control(handle, control_name, visible_only=True)
             try:
+                box = target.rectangle()
+                _glide_to((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+            except Exception:  # noqa: BLE001, S110 - the glide is only for show
+                pass
+            try:
                 # UI Automation "invoke" presses the control directly, so it cannot land
                 # on the wrong spot while a window is still moving or restoring.
                 target.invoke()
@@ -494,6 +536,7 @@ class PywinautoBackend:
     def click_point(self, x: int, y: int) -> None:
         from pywinauto import mouse
 
+        _glide_to(x, y)
         mouse.click(coords=(x, y))
 
     def press_keys(self, handle: int, keys: list[str]) -> None:

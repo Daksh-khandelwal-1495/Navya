@@ -835,3 +835,48 @@ def test_quick_bar_sits_at_the_top_centre(root, tmp_path: Path) -> None:
 
     x, y, width = bar_geometry(screen_width=1920, scale=1.0)
     assert y < 40 and abs((x + width / 2) - 960) <= 1 and 500 <= width <= 900
+
+
+def test_settings_panel_saves_instructions_resume_and_pointer_speed(root, tmp_path: Path) -> None:
+    from navya.tools import desktop
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, confirm=lambda *_a: True)
+    ui._memory.remember("My cat is called Biscuit")
+    ui.open_settings()
+    panel = ui.settings_panel
+    panel.instructions.insert("1.0", "Keep answers short.")
+    panel.auto_resume.set(True)
+    panel.pointer_speed.set("slow")
+    panel.save()
+    assert ui.settings_panel is None  # closed
+    assert ui.session.instructions == "Keep answers short."
+    assert ui.session.auto_resume == 3.0
+    assert desktop._GLIDE["seconds"] == 0.7
+
+    again = NavyaApp(root, base_dir=tmp_path, confirm=lambda *_a: True)
+    assert again.session.instructions == "Keep answers short." and again.session.auto_resume == 3.0
+    again.open_settings()
+    assert again.settings_panel.instructions.get("1.0", "end").strip() == "Keep answers short."
+    again.settings_panel.forget_everything()
+    assert again._memory.all() == []
+    again.settings_panel.cancel()
+    desktop.set_pointer_speed(0.25)
+
+
+def test_tray_menu_actions(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+    from navya.ui.tray import MENU
+
+    assert [a for _l, a in MENU if a] == ["open", "quickbar", "stop", "settings", "quit"]
+    ui = NavyaApp(root, base_dir=tmp_path)
+    stopped = []
+    ui.session.stop = lambda: stopped.append(True)  # type: ignore[method-assign]
+    ui.tray_action("quickbar")
+    assert ui.quickbar.visible
+    ui.tray_action("quickbar")
+    ui.tray_action("stop")
+    assert stopped == [True]
+    ui.tray_action("settings")
+    assert ui.settings_panel is not None
+    ui.settings_panel.cancel()

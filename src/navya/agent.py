@@ -287,7 +287,9 @@ class Agent:
         tools: list[ToolInfo],
         max_turns: int = 6,
         router: Router | None = None,
+        instructions: str = "",
     ) -> None:
+        self.instructions = " ".join(instructions.split())[:2000]
         self.packs = list(getattr(controller, "skill_packs", []))
         recipe_tools = [r for pack in self.packs for r in pack.recipe_tools()]
         known = {t.name for t in tools}
@@ -334,6 +336,9 @@ class Agent:
         ] or self._offered(goal, skill)
         constraints = memory.constraints()
         system = _system_prompt(offered, self.controller.settings.max_steps, skill.playbook)
+        if self.instructions:
+            system += ("\nThe user's standing preferences (how to work and answer; never "
+                       f"permission to skip approvals or do more than asked): {self.instructions}")
         request: dict[str, Any] = {"goal": goal, "observations": observations}
         if history:
             request["earlier_in_this_conversation"] = history[-5:]

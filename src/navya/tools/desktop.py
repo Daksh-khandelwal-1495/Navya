@@ -81,6 +81,12 @@ KEYPAD: dict[str, str] = {
 _CREDENTIAL_WORDS = re.compile(r"pass(word|phrase)?|pin\b|secret|token|credential|cvv|ssn", re.IGNORECASE)
 
 
+def _wait_for_click(rect: tuple[int, int, int, int], timeout: float) -> bool:
+    from navya.takeover import wait_for_click
+
+    return wait_for_click(rect, timeout)
+
+
 class DesktopAccessError(ValueError):
     """Raised when a desktop operation falls outside the allowlisted contract."""
 
@@ -716,6 +722,9 @@ class DesktopService:
         self._backend = backend
         # Spotlight: called with the target rectangle (or None) just before acting.
         self.on_target: Callable[[tuple[int, int, int, int] | None], None] | None = None
+        # Show me how: draws a pointer and caption on a control (rect, caption).
+        self.on_point: Callable[[tuple[int, int, int, int], str], None] | None = None
+        self.user_click: Callable[[tuple[int, int, int, int], float], bool] = _wait_for_click
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
         self.app_processes = {
             app: APP_PROCESSES.get(app, frozenset({exe.casefold()}))
@@ -832,6 +841,55 @@ class DesktopService:
         front = self._backend.foreground()
         front_title = "" if front is None else "[private window]" if self._private(front) else front.title
         return {"under_pointer": under, "front_window": front_title}
+
+    def point_at(self, window_title: str, target: str, note: str = "",
+                 wait_for_click: bool = False, timeout: float = 45.0) -> dict[str, Any]:
+        """Show where a control is, without clicking it; optionally wait for *your* click."""
+
+        window = self._find(window_title)
+        label, rect = self._locate(window.handle, target)
+        if rect is None:
+            raise DesktopAccessError(
+                f"I couldn't find {target!r} in {window.title!r}. It may be inside a menu or "
+                "panel that is not open yet; read the window to see what is there.")
+        front = self._backend.foreground()
+        if front is None or front.handle != window.handle:
+            self._backend.focus(window.handle)
+        caption = " ".join(note.split()) or f"Click here: {label}"
+        if self.on_point is not None:
+            try:
+                self.on_point(rect, caption)
+            except Exception:  # noqa: BLE001 - display only
+                self._backend.highlight(rect)
+        else:
+            self._backend.highlight(rect)
+        data: dict[str, Any] = {"pointed_at": label, "window_title": window.title,
+                                "untrusted_content": True}
+        if wait_for_click:
+            data["you_clicked"] = bool(self.user_click(rect, timeout))
+            if not data["you_clicked"]:
+                data["note"] = "You did not click it in time; ask whether to keep going."
+        return data
+
+    def _locate(self, handle: int, target: str) -> tuple[str, tuple[int, int, int, int] | None]:
+        """A control by its name (exact, then starting with, then containing), else visible text."""
+
+        wanted = " ".join(target.split()).casefold()
+        names = [c["name"] for c in self._backend.list_controls(handle) if c.get("name")]
+        for test in (lambda n: n.casefold() == wanted, lambda n: n.casefold().startswith(wanted),
+                     lambda n: wanted in n.casefold()):
+            hits = [n for n in names if test(n)]
+            if hits:
+                locate = getattr(self._backend, "control_rect", None)
+                try:
+                    rect = locate(handle, hits[0]) if locate is not None else None
+                except Exception:  # noqa: BLE001 - fall back to visible text
+                    rect = None
+                if rect is not None:
+                    return hits[0], rect
+                break
+        found = self._backend.find_text(handle, target)
+        return (found[0], found[1]) if found else (target, None)
 
     def grant_app(self, title: str) -> dict[str, str]:
         """Allow clicking and typing in one more app until the task ends."""
@@ -1342,6 +1400,14 @@ class ReadWindowArguments(BaseModel):
     window_title: str = Field(default="", max_length=256)
 
 
+class PointAtArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window_title: str = Field(default="", max_length=256)
+    target: str = Field(min_length=1, max_length=100)
+    note: str = Field(default="", max_length=90)
+    wait_for_click: bool = False
+
+
 class ClickTextArguments(InspectWindowArguments):
     text: str = Field(min_length=1, max_length=100)
 
@@ -1367,6 +1433,18 @@ def register_any_app_tools(registry: ToolRegistry, service: DesktopService) -> N
         description="What is under the mouse pointer and which window is in front ('this', 'that').",
         input_model=_NoArguments, risk=RiskLevel.READ_ONLY,
         handler=lambda _a: {**service.pointer_context(), "untrusted_content": True},
+    ))
+    def point_at(raw: Any) -> dict[str, Any]:
+        a = PointAtArguments.model_validate(raw)
+        return service.point_at(a.window_title, a.target, a.note, a.wait_for_click)
+
+    registry.register(ToolDefinition(
+        name="desktop.point_at",
+        description="Show the user where a control is: a glowing pointer and caption on screen, "
+        "never a click. note: the caption (e.g. 'Step 1 of 3: open Brushes'). "
+        "wait_for_click=true waits until the user clicks it themselves (for walkthroughs).",
+        input_model=PointAtArguments, risk=RiskLevel.READ_ONLY, handler=point_at,
+        timeout_seconds=60.0,
     ))
     registry.register(ToolDefinition(
         name="desktop.allow_app_for_task",

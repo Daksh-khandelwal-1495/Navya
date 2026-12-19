@@ -252,6 +252,9 @@ def _start_spotlight(controller: TaskController, wanted: bool) -> Any:
                    getattr(controller, "claude_app", None)):
         if driver is not None:
             driver.on_target = light.target
+    desktop = getattr(controller, "desktop", None)
+    if desktop is not None:
+        desktop.on_point = light.point
     return background
 
 

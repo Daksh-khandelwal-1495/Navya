@@ -23,8 +23,10 @@ _TONES = {  # inner glow -> outer glow
     "act": ("#7fd8ff", "#3aa9e6", "#1d6fa5", "#123f5e"),
     "send": ("#ffd08a", "#ffb347", "#b8741f", "#5e3c10"),
     "private": ("#e2ccff", "#c9a2ff", "#7d5cc0", "#40306a"),
+    "guide": ("#b9f6ca", "#5fe08a", "#23a455", "#11552c"),
 }
-_LABEL = {"act": "NAVYA", "send": "NAVYA · LEAVES YOUR PC", "private": "NAVYA · PRIVATE"}
+_LABEL = {"act": "NAVYA", "send": "NAVYA · LEAVES YOUR PC", "private": "NAVYA · PRIVATE",
+          "guide": "NAVYA · SHOW ME HOW"}
 _DIM_ALPHA = 0.42
 _STEPS = 7  # frames for the ring to glide to a new target
 
@@ -88,6 +90,7 @@ class TkSpotlightView:
         self.visible = {"dim": False, "glow": False}
         self.ring: tuple[float, float, float, float] | None = None
         self._tick = 0
+        self._shown = 0  # counts shows, so a delayed hide skips newer ones
         self._job: str | None = None
         self._token = capture_guard.register(self._os_hide, self._os_show)
 
@@ -126,6 +129,20 @@ class TkSpotlightView:
     def hide(self) -> None:
         self.post(self._hide)
 
+    def hide_after(self, seconds: float) -> None:
+        """Hide later, unless something new is shown first."""
+
+        def schedule() -> None:
+            shown = self._shown
+
+            def maybe() -> None:
+                if self._shown == shown:
+                    self._hide()
+
+            self.root.after(int(seconds * 1000), maybe)
+
+        self.post(schedule)
+
     def close(self) -> None:
         capture_guard.unregister(self._token)
         for layer in (self.dim, self.glow):
@@ -157,11 +174,12 @@ class TkSpotlightView:
 
     def _draw(self, frame: Frame, caption: str, tone: str) -> None:
         self.tone, self.caption, self.frame = tone, caption, frame
+        self._shown += 1
         target = self._local(frame.ring) if frame.ring else None
         start = self.ring or target
         if self._job is not None:
             self.root.after_cancel(self._job)
-        self._set_visible("dim", self.dim, target is not None)
+        self._set_visible("dim", self.dim, target is not None and frame.cutout is not None)
         self._set_visible("glow", self.glow, True)
         self._animate(start, target, 1)
 
@@ -183,7 +201,8 @@ class TkSpotlightView:
         dim.delete("all")
         glow.delete("all")
         if self.ring is not None:
-            _rounded(dim, self.ring, 14, fill=_KEY, outline="")
+            if self.frame.cutout is not None:
+                _rounded(dim, self.ring, 14, fill=_KEY, outline="")
             pulse = (self._tick // 2) % 10
             breathe = pulse if pulse < 5 else 10 - pulse
             for index, color in enumerate(reversed(colors)):

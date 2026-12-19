@@ -1,6 +1,6 @@
 # Navya roadmap: matching and beating Skydive
 
-Last updated 2026-12-17.
+Last updated 2026-12-19.
 
 ## 1. What Skydive (macOS) does
 
@@ -97,3 +97,41 @@ Reminders pop up and can be snoozed; routines run read-only on a schedule (full 
 a disabled draft skill; verified live on a throwaway app and replayed with new values.
 
 Detailed plan: [PLAN-reminders-and-teaching.md](PLAN-reminders-and-teaching.md).
+
+
+## 4. Round two: Skydive's help page, 19 Dec 2026
+
+OpenAI's Skydive help page (learn.chatgpt.com) adds details the launch coverage did not have:
+
+| Skydive | Navya today | Next |
+|---|---|---|
+| **Windows support** (Windows 10 2004+), rolling out by account | Windows-first | "Only on Windows" is no longer a lead; the leads are below |
+| **Draws on the screen**: annotations and "where to click" help | Spotlight rings the control Navya itself acts on | **Show me how** (9.1) |
+| **Text bar at the top edge** with a mic, opened by Ctrl+Shift+Space, taskbar icon | Full window, Ctrl+Alt+N summon, top overlay only while working | **Quick bar** (9.3), tray icon (9.6) |
+| **Steer mid-task**: keep talking or type a follow-up while it works | Pause/Stop; a new message waits for the task to end | **Steer while working** (9.2) |
+| Take over with the mouse, **resumes when you pause** | Takeover pauses; you press Resume | **Auto-resume** (9.4) |
+| Settings: **custom instructions**, **mouse speed**, model speed, memory reset | Memory, three modes, no instructions or pointer speed | **Settings panel** (9.5) |
+| Review before sending messages or deleting files | Exact-content approval on every external or destructive step | Ahead |
+| Cloud only, paid plans ($100+/month), usage caps; video and audio stream to OpenAI | Local model or free tier; screen stays on the PC by default; privacy zones | Ahead |
+| No receipts, no audit trail, no app permissions per task | Task receipts, hash-chained audit log, Privacy X-Ray, per-task app grants | Ahead |
+| | WhatsApp skills, Ask Claude, reminders and routines, teach by showing | Ahead |
+
+### Phase 9: Skydive's new tricks, Navya's way
+
+1. **Show me how** (on-screen guide) — done 2026-12-19, checked live on Calculator: "Show me where Save is in Notepad" puts a glowing pointer
+   and a caption on that control without clicking it. "Walk me through ..." points at one step,
+   waits until *you* click it, then points at the next, so you learn the app instead of Navya
+   doing it. Read-only: works in any non-private window, needs no approval.
+2. **Steer while working:** type (or say) a follow-up while a task runs; it reaches the agent
+   at its next turn as a note from you ("use the other file", "stop after this one").
+3. **Quick bar:** a slim bar at the top edge of the screen (a hotkey or the tray) to type or
+   speak a request without opening the full window; replies appear as a bubble under it.
+4. **Auto-resume after takeover (opt-in):** when you stop moving the mouse, a 3-second
+   countdown, then Navya carries on; any movement restarts it.
+5. **Settings panel:** custom instructions (rules every plan follows), pointer speed (Navya's
+   pointer glides visibly to each target so you can follow and steer), the model choice, and
+   "forget everything".
+6. **Tray icon:** open, quick bar, stop, settings, quit.
+
+Order: 9.1 first (it reuses Spotlight and the any-app readers, and is the most visible
+demo), then 9.2 and 9.3 together (they share the follow-up path), then 9.4 to 9.6.

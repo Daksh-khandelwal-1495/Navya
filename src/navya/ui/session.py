@@ -90,6 +90,10 @@ class UiSession:
                            getattr(controller, "claude_app", None)):
                 if driver is not None:
                     driver.on_target = self.spotlight.target
+            desktop = getattr(controller, "desktop", None)
+            point = getattr(self.spotlight, "point", None)
+            if desktop is not None and point is not None:
+                desktop.on_point = point
         return controller
 
     def run(self, goal: str, mode: str, live: bool) -> str:

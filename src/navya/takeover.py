@@ -34,6 +34,38 @@ def escape_down() -> bool:
     return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)  # type: ignore[attr-defined,unused-ignore]
 
 
+def left_button_down() -> bool:
+    if sys.platform != "win32":
+        return False
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)  # type: ignore[attr-defined,unused-ignore]
+
+
+def wait_for_click(
+    rect: tuple[int, int, int, int],
+    timeout: float,
+    cursor: Callable[[], tuple[int, int]] = cursor_position,
+    button: Callable[[], bool] = left_button_down,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    slack: int = 12,
+) -> bool:
+    """True once you press the left button inside ``rect`` (give or take ``slack`` pixels);
+    False after ``timeout`` seconds. Clicks elsewhere are ignored."""
+
+    deadline = clock() + timeout
+    was_down = button()  # a button already held does not count
+    while clock() < deadline:
+        down = button()
+        if down and not was_down:
+            x, y = cursor()
+            if (rect[0] - slack <= x <= rect[2] + slack
+                    and rect[1] - slack <= y <= rect[3] + slack):
+                return True
+        was_down = down
+        sleep(0.02)
+    return False
+
+
 class TakeoverMonitor:
     """Pauses or stops ``token`` when the user takes over the mouse or presses Esc twice."""
 

@@ -91,6 +91,17 @@ SKILLS: dict[str, Skill] = {
         "messaging.whatsapp_unread (names and counts only). If a tool is missing, say that kind of "
         "WhatsApp action is turned off.",
     ),
+    "guide": Skill(
+        "guide",
+        ("desktop.point_at", "desktop.read_window", "desktop.list_windows", "desktop.open_app"),
+        "Show me how: teach, don't do. Find the window (desktop.list_windows), read it "
+        "(desktop.read_window) to learn the real control names, then call desktop.point_at with "
+        "the control's name and a short note as the caption. For 'where is X' point once. For "
+        "'walk me through' / 'how do I', point at one step at a time with wait_for_click=true and a "
+        "note like 'Step 1 of 3: open Brushes'; after each click read the window again before "
+        "the next step. Never click or type for the user here. If you cannot find a control, say "
+        "what you see instead.",
+    ),
     "claude": Skill(
         "claude",
         ("apps.ask_claude",),
@@ -169,6 +180,12 @@ _WINDOW = re.compile(
     re.IGNORECASE,
 )
 _WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
+_GUIDE = re.compile(
+    r"\bshow\s+me\s+(?:how|where)\b|\bwalk\s+me\s+through\b|\bguide\s+me\b"
+    r"|\bteach\s+me\s+(?:how|to)\b|^\s*where(?:'s|\s+is|\s+do\s+i\s+find)\b"
+    r"|^\s*how\s+do\s+i\b",
+    re.IGNORECASE,
+)
 _CLAUDE = re.compile(r"\bask\s+claude\b|\bclaude\s+(?:app|desktop)\b", re.IGNORECASE)
 _MEMORY = re.compile(
     r"\b(remember|forget|recall)\b|\bwhat(?:'s| is| are)? my\b|\babout me\b|\bdo you know\b",
@@ -228,6 +245,8 @@ class KeywordRouter:
             found.append((match.start(), SKILLS["message"]))
         if match := _CLAUDE.search(goal):
             found.append((match.start(), SKILLS["claude"]))
+        if match := _GUIDE.search(goal):
+            found.append((match.start(), SKILLS["guide"]))
         apps = [lowered.find(app) for app in DEFAULT_APP_ALLOWLIST if app in lowered]
         if apps:
             found.append((min(apps), SKILLS["app"]))
@@ -321,6 +340,12 @@ def requirements(goal: str, skill: Skill) -> list[Requirement]:
                 "The request asks you to send something on WhatsApp; use messaging.whatsapp_send "
                 "(or messaging.whatsapp_send_file) with the contact and content from the request.",
             ))
+    if "guide" in parts:
+        needed.append(Requirement(
+            frozenset({"desktop.point_at"}),
+            "The user wants to be shown, not have it done: point at the control with "
+            "desktop.point_at before answering.",
+        ))
     if "claude" in parts:
         needed.append(Requirement(
             frozenset({"apps.ask_claude"}),

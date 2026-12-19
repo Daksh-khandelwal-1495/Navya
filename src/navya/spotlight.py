@@ -85,6 +85,7 @@ def caption_for(tool: str, arguments: dict[str, Any]) -> str:
         "desktop.open_app": lambda: f"Opening {str(a.get('app', '')).title()}",
         "desktop.read_window": lambda: f"Reading {where or 'the window'}",
         "desktop.grant_app": lambda: f"Asking to use {where or 'this window'}",
+        "desktop.point_at": lambda: str(a.get("note") or f"Click here: {_short(a.get('target'))}"),
         "apps.ask_claude": lambda: f"Asking Claude: “{_short(a.get('prompt'))}”",
         "messaging.whatsapp_send": lambda: f"Sending “{_short(a.get('text'))}” to {_short(a.get('contact'))} on WhatsApp",
         "messaging.whatsapp_send_file": lambda: f"Sending {_short(a.get('relative_path'))} to {_short(a.get('contact'))} on WhatsApp",
@@ -144,6 +145,8 @@ class Spotlight:
         self.beat = float(os.environ.get("NAVYA_SPOTLIGHT_BEAT", "0.6")) if beat is None else beat
         self.caption, self.tone = "", "act"
         self._targeted = ""  # caption of the step whose target was last shown
+        self._clock = time.monotonic
+        self._linger_until = 0.0  # a Show-me-how pointer stays this long after the task
 
     def _show(self, target: Rect | None) -> None:
         with contextlib.suppress(Exception):  # display/overlay only: never fails the task
@@ -152,7 +155,8 @@ class Spotlight:
     def step(self, tool: str, arguments: dict[str, Any]) -> None:
         """A step is about to run: caption only, until it names a target."""
 
-        if not self.enabled:
+        self._linger_until = 0.0
+        if not self.enabled or tool == "desktop.point_at":
             return
         self.caption, self.tone = caption_for(tool, arguments), tone_for(tool)
         self._targeted = ""
@@ -170,7 +174,27 @@ class Spotlight:
         if beat > 0:
             self.sleep(beat)
 
+    def point(self, rect: Rect, caption: str, linger: float = 8.0) -> None:
+        """Show me how: a pointer on ``rect`` with a caption, no dimming, shown even when the
+        step-by-step Spotlight is off; it stays a few seconds after the task ends."""
+
+        self.caption, self.tone = caption, "guide"
+        ring = frame_for(rect, self.screen())
+        with contextlib.suppress(Exception):  # display only
+            self.view.show(Frame(ring.ring, None, ring.caption_at), caption, "guide")
+        self._linger_until = self._clock() + linger
+
     def finish(self) -> None:
+        left = self._linger_until - self._clock()
+        self._linger_until = 0.0
+        if left > 0:
+            later = getattr(self.view, "hide_after", None)
+            with contextlib.suppress(Exception):
+                if later is not None:
+                    later(left)
+                else:
+                    self.view.hide()
+            return
         if not self.enabled:
             return
         with contextlib.suppress(Exception):  # display/overlay only: never fails the task

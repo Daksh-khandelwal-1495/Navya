@@ -63,6 +63,23 @@ def stated_content(goal: str) -> str:
 _ASK_CLAUDE = re.compile(r"^\s*ask\s+claude\b(?:\s+to\b)?[\s,:]+(.+)$", re.IGNORECASE | re.DOTALL)
 
 
+_SHOW_ME = re.compile(
+    r"^\s*(?:show\s+me\s+where|where(?:'s|\s+is))\s+(?:the\s+)?(?P<target>.+?)"
+    r"(?:\s+(?:button|menu|icon|option|tab|box))?(?:\s+is)?\s+in\s+(?:the\s+)?(?P<window>.+?)"
+    r"(?:\s+(?:window|app))?\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def show_me_target(goal: str) -> tuple[str, str] | None:
+    """'Show me where Save is in Notepad' -> ('Notepad', 'Save')."""
+
+    match = _SHOW_ME.match(goal)
+    if not match:
+        return None
+    return match.group("window").strip(), match.group("target").strip("\"“”' ")
+
+
 def claude_prompt(goal: str) -> str:
     """'Ask Claude to write a haiku' -> 'write a haiku'; '' when it is not such a request."""
 
@@ -146,6 +163,15 @@ class RulePlanner:
                 goal=text,
                 summary="Ask Claude in the Claude app (needs your approval).",
                 steps=[_step("apps.ask_claude", {"prompt": asked}, "Claude's reply is read back.")],
+            )
+
+        if found := show_me_target(text):
+            window, target = found
+            return TaskPlan(
+                goal=text,
+                summary=f"Point at {target} on screen (nothing is clicked).",
+                steps=[_step("desktop.point_at", {"window_title": window, "target": target},
+                             "A pointer shows where it is.")],
             )
 
         steps: list[ToolCall] = []

@@ -129,6 +129,9 @@ class TkSpotlightView:
     def hide(self) -> None:
         self.post(self._hide)
 
+    def annotate(self, marks: list[tuple[Rect, str]], caption: str) -> None:
+        self.post(lambda: self._draw_marks(marks, caption))
+
     def hide_after(self, seconds: float) -> None:
         """Hide later, unless something new is shown first."""
 
@@ -171,6 +174,59 @@ class TkSpotlightView:
         self.ring = None
         self._set_visible("dim", self.dim, False)
         self._set_visible("glow", self.glow, False)
+
+    def _draw_marks(self, marks: list[tuple[Rect, str]], caption: str) -> None:
+        """Explain this screen: a numbered outline on each control and a legend; no dimming."""
+
+        if self._job is not None:
+            self.root.after_cancel(self._job)
+            self._job = None
+        self._shown += 1
+        self.ring = None
+        self.tone, self.caption = "guide", caption
+        self.frame = Frame(None, None, (0, self.screen[1] + 72))
+        self._set_visible("dim", self.dim, False)
+        self._set_visible("glow", self.glow, True)
+        colors = _TONES["guide"]
+        canvas = self.glow_canvas
+        canvas.delete("all")
+        span = self.screen[2] - self.screen[0]
+        for rect, number in marks:
+            x1, y1, x2, y2 = self._local(rect)
+            _rounded(canvas, (x1 - 4, y1 - 4, x2 + 4, y2 + 4), 10, fill="", outline=colors[1],
+                     width=3)
+            cx, cy = max(18.0, x1 + 2), max(18.0, y1 + 2)  # keep the badge on screen
+            canvas.create_oval(cx - 15, cy - 15, cx + 15, cy + 15, fill=colors[2],
+                               outline=colors[0], width=2)
+            canvas.create_text(cx, cy, text=number, fill="#ffffff", font=self.label_font)
+        self._paint_legend(canvas, colors, caption.split(" · "), span)
+
+    def _paint_legend(self, canvas: tk.Canvas, colors: tuple[str, ...], items: list[str],
+                      span: float) -> None:
+        """The numbered legend, wrapped onto lines that fit the screen, near the bottom."""
+
+        limit = span * 0.6
+        lines: list[str] = []
+        for item in items:
+            if lines and self.caption_font.measure(f"{lines[-1]}   {item}") <= limit:
+                lines[-1] = f"{lines[-1]}   {item}"
+            else:
+                lines.append(item)
+        line_h = self.caption_font.metrics("linespace") + 4
+        width = max(self.caption_font.measure(line) for line in lines) + 48
+        height = 34 + line_h * len(lines) + 14
+        x = (span - width) / 2
+        y = (self.screen[3] - self.screen[1]) - height - 70
+        _rounded(canvas, (x + 3, y + 5, x + width + 3, y + height + 5), 22, fill="#050608",
+                 outline="")
+        _rounded(canvas, (x, y, x + width, y + height), 22, fill="#14171f", outline=colors[1],
+                 width=2)
+        canvas.create_oval(x + 22, y + 15, x + 32, y + 25, fill=colors[1], outline="")
+        canvas.create_text(x + 40, y + 20, text="NAVYA · WHAT'S ON SCREEN", anchor="w",
+                           fill=colors[1], font=self.label_font)
+        for n, line in enumerate(lines):
+            canvas.create_text(x + 24, y + 34 + n * line_h, text=line, anchor="nw",
+                               fill="#f5f7fa", font=self.caption_font)
 
     def _draw(self, frame: Frame, caption: str, tone: str) -> None:
         self.tone, self.caption, self.frame = tone, caption, frame

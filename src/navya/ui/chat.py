@@ -49,6 +49,7 @@ STEP_WORDS = {
     "messaging.whatsapp_unread": "Checking unread chats",
     "apps.ask_claude": "Asking Claude in the Claude app",
     "desktop.point_at": "Pointing it out on screen",
+    "desktop.annotate": "Labelling what's on screen",
 }
 
 

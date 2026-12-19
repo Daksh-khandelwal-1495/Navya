@@ -207,6 +207,7 @@ class TaskController:
         self.step_hooks: list[Callable[[str, dict[str, Any]], None]] = []
         self.skill_packs = list(skill_packs or [])  # enabled user skills (navya.skillpacks)
         self.task_end_hooks: list[Callable[[], Any]] = []  # e.g. end per-task app grants
+        self.current_goal = ""
         self.settings = settings
         self.registry = registry
         self.policy = policy
@@ -227,6 +228,7 @@ class TaskController:
         """Run a plan with hard step limits and fail-closed policy checks."""
 
         token = cancellation or CancellationToken()
+        self.current_goal = plan.goal.split("\n")[0]  # what the undo journal calls this task
         machine = TaskStateMachine()
         if len(plan.steps) > self.settings.max_steps:
             machine.transition(TaskState.FAILED)

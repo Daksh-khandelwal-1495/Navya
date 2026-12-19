@@ -85,6 +85,7 @@ def caption_for(tool: str, arguments: dict[str, Any]) -> str:
         "desktop.open_app": lambda: f"Opening {str(a.get('app', '')).title()}",
         "desktop.read_window": lambda: f"Reading {where or 'the window'}",
         "desktop.grant_app": lambda: f"Asking to use {where or 'this window'}",
+        "desktop.annotate": lambda: "Labelling what's on screen",
         "desktop.point_at": lambda: str(a.get("note") or f"Click here: {_short(a.get('target'))}"),
         "apps.ask_claude": lambda: f"Asking Claude: “{_short(a.get('prompt'))}”",
         "messaging.whatsapp_send": lambda: f"Sending “{_short(a.get('text'))}” to {_short(a.get('contact'))} on WhatsApp",
@@ -156,7 +157,7 @@ class Spotlight:
         """A step is about to run: caption only, until it names a target."""
 
         self._linger_until = 0.0
-        if not self.enabled or tool == "desktop.point_at":
+        if not self.enabled or tool in {"desktop.point_at", "desktop.annotate"}:
             return
         self.caption, self.tone = caption_for(tool, arguments), tone_for(tool)
         self._targeted = ""
@@ -182,6 +183,19 @@ class Spotlight:
         ring = frame_for(rect, self.screen())
         with contextlib.suppress(Exception):  # display only
             self.view.show(Frame(ring.ring, None, ring.caption_at), caption, "guide")
+        self._linger_until = self._clock() + linger
+
+    def annotate(self, marks: list[tuple[Rect, str]], caption: str, linger: float = 12.0) -> None:
+        """Explain this screen: numbered marks on several controls, with a legend."""
+
+        self.caption, self.tone = caption, "guide"
+        with contextlib.suppress(Exception):  # display only
+            show_marks = getattr(self.view, "annotate", None)
+            if show_marks is not None:
+                show_marks(marks, caption)
+            elif marks:
+                ring = frame_for(marks[0][0], self.screen())
+                self.view.show(Frame(ring.ring, None, ring.caption_at), caption, "guide")
         self._linger_until = self._clock() + linger
 
     def finish(self) -> None:

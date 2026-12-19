@@ -221,6 +221,7 @@ class NavyaApp:
         self._prefs_path = settings.data_dir / "ui.json"
         self.prefs = Preferences(self._prefs_path)
         self.settings_panel: SettingsPanel | None = None
+        self.turn_buttons: dict[str, Callable[[], None]] = {}
         self.theme = "dark"
         set_theme("dark")  # widgets are made dark, then switched if you chose light
         self._busy = False
@@ -230,7 +231,7 @@ class NavyaApp:
         from navya.ui.quickbar import QuickBar
 
         self.quickbar = QuickBar(root, submit=self.quick_submit, open_main=self.show_main,
-                                 scale=self._scale)
+                                 scale=self._scale, listen=self.quick_listen)
         if self._saved_theme() == "light":
             self.set_ui_theme("light")
         self._refresh_history()
@@ -603,6 +604,15 @@ class NavyaApp:
         self.start()
         self.quickbar.activity("Working on it…")
 
+    def quick_listen(self) -> None:
+        def work() -> None:
+            try:
+                self._events.put(("quick_heard", self.listen()))
+            except RuntimeError as exc:
+                self._events.put(("quick_unheard", str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def summon(self) -> None:
         """Bring the window forward and start listening, like a wake shortcut."""
 
@@ -958,10 +968,15 @@ class NavyaApp:
 
     def _finish_turn(self, state: str) -> None:
         self.chat.end_turn(state)
-        buttons = []
+        buttons: list[tuple[str, Callable[[], None]]] = []
         if self._turn_receipt and self.receipt_path is not None:
             path = self.receipt_path
             buttons.append(("View receipt", lambda: self.show_receipt(path)))
+        entry = self.session.last_undo
+        if entry is not None and self.session.undo_journal is not None:
+            journal = self.session.undo_journal
+            buttons.append(("↶ Undo", lambda: self.undo_task(journal, entry.id)))
+        self.turn_buttons = {label.removeprefix("↶ "): action for label, action in buttons}
         if not self._turn_answer:
             summary = self._summary(state)
             self.chat.navya(summary, buttons=buttons)
@@ -970,6 +985,23 @@ class NavyaApp:
         elif buttons:
             self.chat.navya("Here's the receipt: what I did and what left your PC.",
                             buttons=buttons)
+
+    def undo_task(self, journal: Any, entry_id: str) -> None:
+        """Put back what one task changed, after showing you exactly what that means."""
+
+        entry = journal.get(entry_id)
+        if entry is None or entry.undone:
+            self.chat.navya("That task was already undone.")
+            return
+        changes = "\n".join(f"• {line}" for line in entry.describe())
+        if not self.confirm("Undo this task?",
+                            f"Navya will reverse these changes:\n{changes}\n\nCreated files "
+                            "are kept in Navya's undo folder. Files you edited since are left "
+                            "alone."):
+            return
+        report = journal.undo(entry_id)
+        self.chat.navya("Undone.\n" + "\n".join(f"• {line}" for line in report))
+        self._refresh_history()
 
     def _filler(self, goal: str) -> Callable[[], None]:
         return lambda: self._fill(goal)
@@ -1279,6 +1311,13 @@ class NavyaApp:
                     self.toggle_quickbar()
                 elif kind == "tray":
                     self.tray_action(value)
+                elif kind == "quick_heard":
+                    if value.strip():
+                        self.quickbar.heard(value.strip())
+                    else:
+                        self.quickbar.unheard("I didn't catch that. Try again, or type it.")
+                elif kind == "quick_unheard":
+                    self.quickbar.unheard(value)
                 elif kind == "fill":
                     self._fill(value)
                 elif kind == "conversation_end":

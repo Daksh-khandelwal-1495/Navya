@@ -85,6 +85,7 @@ from navya.tools.workspace import (
     register_folder_opener,
     register_workspace_tools,
 )
+from navya.undo import UndoJournal
 from navya.voice import VoiceError, listen_once
 
 app = typer.Typer(
@@ -153,6 +154,8 @@ def build_controller(
     register_desktop_tools(registry, desktop)
     assert settings.workspace_root is not None
     files = WorkspaceService(settings.workspace_root)
+    undo_journal = UndoJournal(files.root, settings.data_dir / "undo")
+    files.journal = undo_journal
     register_workspace_tools(registry, files)
     register_folder_opener(registry, files)
     register_screenshot_tool(
@@ -210,6 +213,13 @@ def build_controller(
     controller.memory = memory_store  # type: ignore[attr-defined]  # matched facts for "my ..."
     controller.desktop = desktop  # type: ignore[attr-defined]  # Spotlight hooks onto it
     controller.whatsapp = whatsapp  # type: ignore[attr-defined]
+    controller.undo_journal = undo_journal  # type: ignore[attr-defined]
+    controller.last_undo = None  # type: ignore[attr-defined]
+
+    def close_undo_entry() -> None:
+        controller.last_undo = undo_journal.finish(controller.current_goal)  # type: ignore[attr-defined]
+
+    controller.task_end_hooks.append(close_undo_entry)
     controller.claude_app = claude_app  # type: ignore[attr-defined]
     return controller
 
@@ -255,6 +265,7 @@ def _start_spotlight(controller: TaskController, wanted: bool) -> Any:
     desktop = getattr(controller, "desktop", None)
     if desktop is not None:
         desktop.on_point = light.point
+        desktop.on_annotate = light.annotate
     return background
 
 
@@ -413,6 +424,8 @@ def _execute(plan: TaskPlan, live: bool, heading: str, keep_screenshots: bool = 
         finally:
             controller.end_task()
     _finish_screenshots(shots_dir, before, keep_screenshots)
+    if getattr(controller, "last_undo", None) is not None:
+        console.print("Changed files in the workspace. Put them back with: navya undo", markup=False)
     settings = controller.settings
     TaskHistory(
         settings.data_dir / "history.db", settings.history_retention_days
@@ -451,6 +464,28 @@ def status() -> None:
     console.print(
         f"Default tool timeout: {controller.settings.tool_timeout_seconds:g}s", markup=False
     )
+
+
+@app.command()
+def undo(
+    yes: bool = typer.Option(False, "--yes", help="Undo without asking first."),
+) -> None:
+    """Put back the workspace files the last task created, copied or moved."""
+
+    settings = Settings.default()
+    assert settings.workspace_root is not None
+    journal = UndoJournal(settings.workspace_root, settings.data_dir / "undo")
+    entry = journal.last()
+    if entry is None:
+        console.print("Nothing to undo.", markup=False)
+        return
+    console.print(f"Last task: {entry.goal}", markup=False)
+    for line in entry.describe():
+        console.print(f"  - {line}", markup=False)
+    if not yes:
+        typer.confirm("Undo these changes?", abort=True)
+    for line in journal.undo(entry.id):
+        console.print(line, markup=False)
 
 
 @app.command()

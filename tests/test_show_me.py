@@ -145,3 +145,68 @@ def test_show_me_requests_route_to_the_guide() -> None:
         skill = KeywordRouter().route(goal)
         assert "desktop.point_at" in skill.tools, goal
         assert any("desktop.point_at" in r.tools for r in requirements(goal, skill)), goal
+
+
+def annotated_desk():
+    service, backend, _pointed, _ = desk()
+    marks: list = []
+    service.on_annotate = lambda items, caption: marks.append((items, caption))
+    return service, backend, marks
+
+
+def test_explain_puts_numbered_callouts_on_several_controls() -> None:
+    service, backend, marks = annotated_desk()
+    data = service.annotate("Untitled - Writer", ["Bold", "Save", "Launch rockets"])
+    assert data["marked"] == [{"number": 1, "control": "Bold"}, {"number": 2, "control": "Save"}]
+    assert data["not_found"] == ["Launch rockets"]
+    items, caption = marks[0]
+    assert [n for _rect, n in items] == ["1", "2"] and "1 Bold" in caption and "2 Save" in caption
+    assert backend.clicks == []  # nothing is clicked
+
+
+def test_explain_picks_the_buttons_itself_when_none_are_named() -> None:
+    service, _, _marks = annotated_desk()
+    data = service.annotate("Untitled - Writer", [])
+    assert [m["control"] for m in data["marked"]] == ["Bold", "Save"]  # its buttons, in order
+
+
+def test_explain_refuses_private_windows_and_empty_results() -> None:
+    service, _, marks = annotated_desk()
+    with pytest.raises(DesktopAccessError, match="private"):
+        service.annotate("1Password", [])
+    with pytest.raises(DesktopAccessError, match="couldn't find"):
+        service.annotate("Untitled - Writer", ["Nope"])
+    assert marks == []
+
+
+def test_spotlight_shows_all_marks_and_keeps_them_up() -> None:
+    class MarksView(View):
+        def __init__(self) -> None:
+            super().__init__()
+            self.marked = []
+
+        def annotate(self, items, caption) -> None:
+            self.marked.append((items, caption))
+
+    view = MarksView()
+    light = Spotlight(view, screen=lambda: (0, 0, 1920, 1080), sleep=lambda _s: None, enabled=False)
+    light.annotate([((10, 10, 50, 30), "1"), ((60, 10, 90, 30), "2")], "1 Bold · 2 Save")
+    assert view.marked and view.marked[0][1] == "1 Bold · 2 Save"
+    light.finish()
+    assert view.later and view.hidden == 0
+
+
+def test_simple_mode_can_label_a_window() -> None:
+    from navya.planners.rules import RulePlanner
+
+    for goal in ("Label the buttons in Calculator", "Explain the buttons in Calculator"):
+        plan = RulePlanner().plan(goal)
+        assert [(s.name, s.arguments) for s in plan.steps] == [
+            ("desktop.annotate", {"window_title": "Calculator", "targets": []})], goal
+
+
+def test_what_do_these_buttons_do_routes_to_the_guide() -> None:
+    from navya.skills import KeywordRouter
+
+    skill = KeywordRouter().route("What do these buttons do in Paint?")
+    assert "desktop.annotate" in skill.tools

@@ -880,3 +880,48 @@ def test_tray_menu_actions(root, tmp_path: Path) -> None:
     ui.tray_action("settings")
     assert ui.settings_panel is not None
     ui.settings_panel.cancel()
+
+
+def test_undo_button_puts_back_what_a_task_changed(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    confirms: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path,
+                  confirm=lambda title, message: confirms.append(message) or True,
+                  approval_dialog=lambda _r: True)
+    ui.live_check.invoke()
+    ui.goal.insert("1.0", "Create a file named undo-me.txt with text: hi")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    made = tmp_path / "data" / "workspace" / "undo-me.txt"
+    assert made.exists()
+    assert "Undo" in ui.turn_buttons  # offered on the reply
+    ui.turn_buttons["Undo"]()
+    assert not made.exists()
+    assert any("undo-me.txt" in m for m in confirms)  # you saw what would be undone
+    assert "Removed undo-me.txt" in ui.chat.entries[-1][1]
+
+
+def test_quick_bar_mic_fills_the_bar_for_you_to_check(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, listen=lambda: "what time is it")
+    ui.toggle_quickbar()
+    ui.quickbar.mic_button.invoke()
+    pump(root, lambda: ui.quickbar.entry.get() == "what time is it")
+    assert "Enter" in ui.quickbar.message.get()  # not run until you press Enter
+    assert not ui._busy
+    ui.quickbar.hide()
+
+
+def test_quick_bar_mic_says_when_it_heard_nothing(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    def deaf() -> str:
+        raise RuntimeError("No microphone found.")
+
+    ui = NavyaApp(root, base_dir=tmp_path, listen=deaf)
+    ui.toggle_quickbar()
+    ui.quickbar.mic_button.invoke()
+    pump(root, lambda: "microphone" in ui.quickbar.message.get())
+    ui.quickbar.hide()

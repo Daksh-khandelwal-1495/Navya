@@ -56,6 +56,8 @@ class UiSession:
         self._token: CancellationToken | None = None
         self._running = False
         self.instructions = ""  # your custom instructions (Settings)
+        self.last_undo: Any = None  # navya.undo.UndoEntry of the last task, if it changed files
+        self.undo_journal: Any = None
         self.auto_resume: float | None = None  # carry on this long after a takeover
         self.history: list[dict[str, str]] = []
         self.last_answer = ""
@@ -109,6 +111,9 @@ class UiSession:
             point = getattr(self.spotlight, "point", None)
             if desktop is not None and point is not None:
                 desktop.on_point = point
+            marks = getattr(self.spotlight, "annotate", None)
+            if desktop is not None and marks is not None:
+                desktop.on_annotate = marks
         return controller
 
     def run(self, goal: str, mode: str, live: bool) -> str:
@@ -139,10 +144,13 @@ class UiSession:
                                       auto_resume=self.auto_resume)
             watcher.start()
         self._running = True
+        self.last_undo = None
+        self.undo_journal = getattr(controller, "undo_journal", None)
         try:
             return self._run_task(goal, kind, name, live, controller, settings, stop_file)
         finally:
             self._running = False
+            self.last_undo = getattr(controller, "last_undo", None)
             for late in self._token.take_notes():
                 self.emit(f"I finished before reading your note “{late}”. Send it again "
                           "as a new request.", "warning")

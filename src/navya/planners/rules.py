@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from navya.schemas import TaskPlan, ToolCall
 from navya.tools.desktop import DEFAULT_APP_ALLOWLIST
@@ -28,7 +29,7 @@ _URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _OPEN = re.compile(r"\bopen\s+(?:the\s+)?(\w+)", re.IGNORECASE)
 
 
-def _step(name: str, arguments: dict[str, str], outcome: str) -> ToolCall:
+def _step(name: str, arguments: dict[str, Any], outcome: str) -> ToolCall:
     return ToolCall(name=name, arguments=arguments, expected_outcome=outcome)
 
 
@@ -69,6 +70,20 @@ _SHOW_ME = re.compile(
     r"(?:\s+(?:window|app))?\s*[?.!]*\s*$",
     re.IGNORECASE,
 )
+
+
+_LABEL_WINDOW = re.compile(
+    r"^\s*(?:label|explain|number)\s+(?:the\s+|all\s+the\s+)?(?:buttons|controls)\s+in\s+"
+    r"(?:the\s+)?(?P<window>.+?)(?:\s+(?:window|app))?\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def label_window(goal: str) -> str:
+    """'Label the buttons in Calculator' -> 'Calculator'."""
+
+    match = _LABEL_WINDOW.match(goal)
+    return match.group("window").strip() if match else ""
 
 
 def show_me_target(goal: str) -> tuple[str, str] | None:
@@ -163,6 +178,14 @@ class RulePlanner:
                 goal=text,
                 summary="Ask Claude in the Claude app (needs your approval).",
                 steps=[_step("apps.ask_claude", {"prompt": asked}, "Claude's reply is read back.")],
+            )
+
+        if window := label_window(text):
+            return TaskPlan(
+                goal=text,
+                summary=f"Put numbered labels on the buttons in {window} (nothing is clicked).",
+                steps=[_step("desktop.annotate", {"window_title": window, "targets": []},
+                             "Numbered labels show on its buttons.")],
             )
 
         if found := show_me_target(text):

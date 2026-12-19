@@ -135,3 +135,25 @@ OpenAI's Skydive help page (learn.chatgpt.com) adds details the launch coverage 
 
 Order: 9.1 first (it reuses Spotlight and the any-app readers, and is the most visible
 demo), then 9.2 and 9.3 together (they share the follow-up path), then 9.4 to 9.6.
+
+
+## 5. Phase 10: Trust you can feel, and a friendlier first hour
+
+Phase 9 closed the gap with Skydive's features. Phase 10 leans into what a cloud agent cannot
+easily offer, and into making the first hour with Navya easy.
+
+1. ✅ **Undo the last task:** every file Navya creates, copies, moves or makes a folder for is
+   journalled. One **Undo** button on the reply (or `navya undo`) puts things back: created
+   files go to Navya's undo folder rather than being deleted, moves are reversed, empty folders
+   removed, and anything you edited since is left alone and named. (Skydive has no undo.)
+2. ✅ **Explain this screen:** "What do these buttons do?" puts numbered callouts on several
+   controls at once, with a short legend, building on Show me how's pointer. Read-only.
+3. ✅ **Mic in the quick bar:** a 🎤 button in the bar to speak a request or a steering note,
+   like Skydive's bar.
+4. **First-run welcome:** three short steps the first time Navya opens: pick a brain (Simple,
+   Local AI with a live Ollama check, or Cloud AI), a 20-second safety tour (dry run,
+   approvals, Esc twice, privacy zones), and a theme.
+5. **Do it again, or make it a routine:** right-click a past task in Recent tasks to run it
+   again or turn it into a daily routine.
+
+10.1, 10.2 and 10.3 done 2026-12-19 (Undo and Explain this screen checked live; mic tested with a fake listener). Next: 10.4 and 10.5.

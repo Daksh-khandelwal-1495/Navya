@@ -73,6 +73,14 @@ class WorkspaceService:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.max_file_bytes = max_file_bytes
+        self.journal: Any = None  # navya.undo.UndoJournal: records changes so they can be undone
+
+    def _journal(self, op: str, path: str, origin: str = "") -> None:
+        if self.journal is not None:
+            try:
+                self.journal.record(op, path, origin)
+            except OSError:
+                pass  # the change happened; only its undo record is missing
 
     def list_files(self, _arguments: ListFilesArguments | None = None) -> dict[str, list[str]]:
         """List allowed text files and folders, a few levels deep, never following links."""
@@ -140,6 +148,7 @@ class WorkspaceService:
             path.mkdir(parents=False)
         except FileNotFoundError as exc:
             raise WorkspaceAccessError("Create the parent folder first.") from exc
+        self._journal("folder", relative)
         return {"folder": relative}
 
     def copy_file(self, source: str, destination: str) -> dict[str, str]:
@@ -149,6 +158,7 @@ class WorkspaceService:
         target = self._new_target(origin, destination)
         with target.open("xb") as stream:
             stream.write(origin.read_bytes())
+        self._journal("copied", self._relative(target))
         return {"copied": self._relative(origin), "to": self._relative(target)}
 
     def move_file(self, source: str, destination: str) -> dict[str, str]:
@@ -157,6 +167,7 @@ class WorkspaceService:
         origin = self._existing_file(source)
         target = self._new_target(origin, destination)
         origin.rename(target)
+        self._journal("moved", self._relative(target), self._relative(origin))
         return {"moved": self._relative(origin), "to": self._relative(target)}
 
     def search_text(self, query: str) -> dict[str, list[dict[str, Any]]]:
@@ -231,6 +242,7 @@ class WorkspaceService:
             raise WorkspaceAccessError(
                 "Workspace file already exists; overwrite is disabled."
             ) from exc
+        self._journal("created", path.relative_to(self.root).as_posix())
         return {
             "path": path.relative_to(self.root).as_posix(),
             "bytes_written": len(content_bytes),

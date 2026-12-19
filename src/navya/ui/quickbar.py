@@ -27,8 +27,10 @@ def bar_geometry(screen_width: int, scale: float) -> tuple[int, int, int]:
 
 class QuickBar:
     def __init__(self, root: tk.Misc, submit: Callable[[str], None],
-                 open_main: Callable[[], None], scale: float = 1.0) -> None:
+                 open_main: Callable[[], None], scale: float = 1.0,
+                 listen: Callable[[], None] | None = None) -> None:
         self.root, self.submit, self.open_main, self.scale = root, submit, open_main, scale
+        self.listen = listen
         self.window = tk.Toplevel(root, bg=C["ACCENT"])
         self.window.withdraw()
         self.window.overrideredirect(True)
@@ -49,10 +51,14 @@ class QuickBar:
         tk.Button(row, text="⤢", command=self._open_main, relief="flat", bg=C["SURFACE"],
                   fg=C["MUTED"], activebackground=C["CARD"], bd=0, font=(FONT, 12),
                   cursor="hand2").pack(side="right", padx=(8, 0))
+        self.mic_button = tk.Button(row, text="🎤", command=self.mic, relief="flat",
+                                    bg=C["SURFACE"], fg=C["TEXT"], activebackground=C["CARD"],
+                                    bd=0, font=(FONT, 12), cursor="hand2")
+        self.mic_button.pack(side="right", padx=(8, 0))
         self.message = tk.StringVar(root, value="")
         self.reply = tk.Label(inner, textvariable=self.message, fg=C["TEXT"], bg=C["SURFACE"],
                               font=(FONT, 11), justify="left", anchor="w")
-        self.footer = tk.Label(inner, text="Enter to send · Esc to close · ⤢ opens Navya",
+        self.footer = tk.Label(inner, text="Enter to send · 🎤 to speak · Esc to close · ⤢ opens Navya",
                                fg=C["MUTED"], bg=C["SURFACE"], font=(FONT, 9), anchor="w")
         self.footer.pack(fill="x", padx=36, pady=(0, 8))
         self.entry.bind("<Return>", lambda _e: self.send())
@@ -93,6 +99,28 @@ class QuickBar:
         self.open_main()
 
     # ----- talking ------------------------------------------------------
+    def mic(self) -> None:
+        """Speak instead of typing; what was heard lands in the bar for you to check."""
+
+        if self.listen is None:
+            return
+        self._cancel_linger()
+        self.mic_button.configure(state="disabled")
+        self._say("…  Listening, speak now.", C["ACCENT"])
+        self.listen()
+
+    def heard(self, text: str) -> None:
+        self.mic_button.configure(state="normal")
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self._hint()
+        self._say("Check it, then press Enter.", C["MUTED"])
+        self._focus()
+
+    def unheard(self, problem: str) -> None:
+        self.mic_button.configure(state="normal")
+        self._say(problem, C["WARN"])
+
     def send(self) -> None:
         text = self.entry.get().strip()
         if not text:

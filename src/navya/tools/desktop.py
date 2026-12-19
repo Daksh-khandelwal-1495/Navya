@@ -768,6 +768,8 @@ class DesktopService:
         # Show me how: draws a pointer and caption on a control (rect, caption).
         self.on_point: Callable[[tuple[int, int, int, int], str], None] | None = None
         self.user_click: Callable[[tuple[int, int, int, int], float], bool] = _wait_for_click
+        # Explain this screen: draws numbered marks ([(rect, "1"), ...], legend).
+        self.on_annotate: Callable[[list[tuple[tuple[int, int, int, int], str]], str], None] | None = None
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
         self.app_processes = {
             app: APP_PROCESSES.get(app, frozenset({exe.casefold()}))
@@ -913,6 +915,48 @@ class DesktopService:
             if not data["you_clicked"]:
                 data["note"] = "You did not click it in time; ask whether to keep going."
         return data
+
+    def annotate(self, window_title: str, targets: list[str]) -> dict[str, Any]:
+        """Numbered callouts on several controls at once (its buttons when none are named)."""
+
+        window = self._find(window_title)
+        if not targets:
+            seen: list[str] = []
+            for control in self._backend.list_controls(window.handle):
+                name = control.get("name", "").strip()
+                chrome = name.split(" ")[0].casefold() in {"minimize", "maximize", "restore",
+                                                              "close"}
+                if (control.get("control_type") == "Button" and name and not chrome
+                        and name not in seen):
+                    seen.append(name)
+            targets = seen[:9]
+        marks: list[tuple[tuple[int, int, int, int], str]] = []
+        marked: list[dict[str, Any]] = []
+        missing: list[str] = []
+        for target in targets[:9]:
+            label, rect = self._locate(window.handle, target)
+            if rect is None or any(m["control"] == label for m in marked):
+                missing.append(target)
+                continue
+            marked.append({"number": len(marked) + 1, "control": label})
+            marks.append((rect, str(len(marked))))
+        if not marked:
+            raise DesktopAccessError(f"I couldn't find any of those in {window.title!r}.")
+        front = self._backend.foreground()
+        if front is None or front.handle != window.handle:
+            self._backend.focus(window.handle)
+        legend = " · ".join(f"{m['number']} {m['control']}" for m in marked)
+        if self.on_annotate is not None:
+            try:
+                self.on_annotate(marks, legend)
+            except Exception:  # noqa: BLE001 - display only
+                for rect, _n in marks:
+                    self._backend.highlight(rect)
+        else:
+            for rect, _n in marks:
+                self._backend.highlight(rect)
+        return {"window_title": window.title, "marked": marked, "not_found": missing,
+                "untrusted_content": True}
 
     def _locate(self, handle: int, target: str) -> tuple[str, tuple[int, int, int, int] | None]:
         """A control by its name (exact, then starting with, then containing), else visible text."""
@@ -1451,6 +1495,12 @@ class PointAtArguments(BaseModel):
     wait_for_click: bool = False
 
 
+class AnnotateArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window_title: str = Field(default="", max_length=256)
+    targets: list[str] = Field(default_factory=list, max_length=9)
+
+
 class ClickTextArguments(InspectWindowArguments):
     text: str = Field(min_length=1, max_length=100)
 
@@ -1488,6 +1538,14 @@ def register_any_app_tools(registry: ToolRegistry, service: DesktopService) -> N
         "wait_for_click=true waits until the user clicks it themselves (for walkthroughs).",
         input_model=PointAtArguments, risk=RiskLevel.READ_ONLY, handler=point_at,
         timeout_seconds=60.0,
+    ))
+    registry.register(ToolDefinition(
+        name="desktop.annotate",
+        description="Explain a screen: numbered callouts on up to 9 controls at once (empty "
+        "targets = its buttons), never a click. Then explain each number to the user.",
+        input_model=AnnotateArguments, risk=RiskLevel.READ_ONLY,
+        handler=lambda a: service.annotate(AnnotateArguments.model_validate(a).window_title,
+                                           AnnotateArguments.model_validate(a).targets),
     ))
     registry.register(ToolDefinition(
         name="desktop.allow_app_for_task",

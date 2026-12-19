@@ -93,13 +93,16 @@ SKILLS: dict[str, Skill] = {
     ),
     "guide": Skill(
         "guide",
-        ("desktop.point_at", "desktop.read_window", "desktop.list_windows", "desktop.open_app"),
+        ("desktop.point_at", "desktop.annotate", "desktop.read_window", "desktop.list_windows",
+         "desktop.open_app"),
         "Show me how: teach, don't do. Find the window (desktop.list_windows), read it "
         "(desktop.read_window) to learn the real control names, then call desktop.point_at with "
         "the control's name and a short note as the caption. For 'where is X' point once. For "
         "'walk me through' / 'how do I', point at one step at a time with wait_for_click=true and a "
         "note like 'Step 1 of 3: open Brushes'; after each click read the window again before "
-        "the next step. Never click or type for the user here. If you cannot find a control, say "
+        "the next step. For 'what do these buttons do' / 'explain this screen', call "
+        "desktop.annotate with up to 9 control names (or none for its buttons), then answer with a "
+        "numbered list that matches the numbers on screen. Never click or type for the user here. If you cannot find a control, say "
         "what you see instead.",
     ),
     "claude": Skill(
@@ -183,7 +186,8 @@ _WHATSAPP = re.compile(r"\bwhats\s?app\b", re.IGNORECASE)
 _GUIDE = re.compile(
     r"\bshow\s+me\s+(?:how|where)\b|\bwalk\s+me\s+through\b|\bguide\s+me\b"
     r"|\bteach\s+me\s+(?:how|to)\b|^\s*where(?:'s|\s+is|\s+do\s+i\s+find)\b"
-    r"|^\s*how\s+do\s+i\b",
+    r"|^\s*how\s+do\s+i\b|\bwhat\s+do\s+(?:these|the|all\s+these)\s+(?:buttons|icons|controls)\b"
+    r"|\bexplain\s+(?:this|the)\s+(?:screen|window|app)\b|^\s*label\s+the\b",
     re.IGNORECASE,
 )
 _CLAUDE = re.compile(r"\bask\s+claude\b|\bclaude\s+(?:app|desktop)\b", re.IGNORECASE)

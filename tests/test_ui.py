@@ -925,3 +925,62 @@ def test_quick_bar_mic_says_when_it_heard_nothing(root, tmp_path: Path) -> None:
     ui.quickbar.mic_button.invoke()
     pump(root, lambda: "microphone" in ui.quickbar.message.get())
     ui.quickbar.hide()
+
+
+def _a_past_task(root, tmp_path: Path, **extra):
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, **extra)
+    ui.goal.insert("1.0", "What time is it?")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    rows = [r for r in ui.history.get_children() if r != "hint"]
+    assert rows
+    return ui, rows[0]
+
+
+def test_run_again_repeats_a_past_task(root, tmp_path: Path) -> None:
+    ui, row = _a_past_task(root, tmp_path)
+    before = len(ui.chat.entries)
+    ui.history_action("again", row)
+    assert ("user", "What time is it?") in ui.chat.entries[before:]
+    pump(root, lambda: not ui._busy)
+
+
+def test_make_it_a_routine_schedules_the_task(root, tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def ask(title: str, prompt: str, default: str) -> str:
+        asked.append(default)
+        return "every weekday at 9"
+
+    ui, row = _a_past_task(root, tmp_path, ask_text=ask)
+    ui.history_action("routine", row)
+    items = ui._schedule.items()
+    assert asked == ["every day at 9 am"]
+    assert len(items) == 1 and items[0]["kind"] == "routine"
+    assert items[0]["text"] == "What time is it?" and items[0]["rule"]["repeat"] == "weekdays"
+    assert ui.schedule_list.get_children()  # shows up under Scheduled
+    assert "routine" in ui.chat.entries[-1][1].casefold()
+
+
+def test_routine_with_a_bad_time_says_why_and_saves_nothing(root, tmp_path: Path) -> None:
+    ui, row = _a_past_task(root, tmp_path, ask_text=lambda *_a: "whenever")
+    ui.history_action("routine", row)
+    assert ui._schedule.items() == []
+    assert "time" in ui.chat.entries[-1][1].casefold()
+
+
+def test_cancelling_the_routine_question_does_nothing(root, tmp_path: Path) -> None:
+    ui, row = _a_past_task(root, tmp_path, ask_text=lambda *_a: None)
+    entries = len(ui.chat.entries)
+    ui.history_action("routine", row)
+    assert ui._schedule.items() == [] and len(ui.chat.entries) == entries
+
+
+def test_history_menu_offers_the_actions(root, tmp_path: Path) -> None:
+    ui, _row = _a_past_task(root, tmp_path)
+    labels = [ui.history_menu.entrycget(i, "label")
+              for i in range(ui.history_menu.index("end") + 1)
+              if ui.history_menu.type(i) == "command"]
+    assert labels == ["Run again", "Edit, then run", "Make it a routine…"]

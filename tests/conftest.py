@@ -82,3 +82,10 @@ def offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     from navya.tools import browser
 
     monkeypatch.setattr(browser, "system_resolver", lambda _host: ["93.184.216.34"], raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_welcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first-run welcome only opens in the tests that ask for it."""
+
+    monkeypatch.setenv("NAVYA_WELCOME", "0")

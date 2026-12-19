@@ -169,6 +169,8 @@ class NavyaApp:
         teach_run: Callable[[], Any] | None = None,
         find_app: Callable[[str], tuple[str, str] | None] | None = None,
         spotlight: bool | None = None,
+        brain_check: Callable[[str], tuple[bool, str]] | None = None,
+        ask_text: Callable[[str, str, str], str | None] | None = None,
     ) -> None:
         self.speaker = speaker
         self.root = root
@@ -220,6 +222,12 @@ class NavyaApp:
         self.status = tk.StringVar(root, value="Ready.")
         self._prefs_path = settings.data_dir / "ui.json"
         self.prefs = Preferences(self._prefs_path)
+        if self.prefs.mode:  # the brain you picked in the welcome (or last time)
+            self.mode.set(self.prefs.mode)
+        self.mode.trace_add("write", lambda *_a: self._remember_mode())
+        self.welcome: Any = None
+        self._brain_check = brain_check
+        self.ask_text = ask_text or self._ask_text_dialog
         self.settings_panel: SettingsPanel | None = None
         self.turn_buttons: dict[str, Callable[[], None]] = {}
         self.theme = "dark"
@@ -236,6 +244,8 @@ class NavyaApp:
             self.set_ui_theme("light")
         self._refresh_history()
         self._schedule_job = self.root.after(1500, self._schedule_loop)
+        if not self.prefs.welcomed and os.environ.get("NAVYA_WELCOME", "1") != "0":
+            self.root.after(300, self.open_welcome)
         threading.Thread(
             target=lambda: self._events.put(("ai", ai_status())), daemon=True
         ).start()
@@ -714,6 +724,12 @@ class NavyaApp:
         self.history.column("goal", width=int(230 * self._scale))
         self.history.pack(fill="both", expand=True, pady=(6, 16))
         self.history.bind("<<TreeviewSelect>>", self._reuse_history)
+        self.history.bind("<Button-3>", self._history_menu_at)
+        self.history_menu = tk.Menu(self.history, tearoff=False)
+        self._menu_row = ""
+        for label, action in (("Run again", "again"), ("Edit, then run", "edit"),
+                              ("Make it a routine…", "routine")):
+            self.history_menu.add_command(label=label, command=self._history_command(action))
         self.side_tabs = ttk.Notebook(frame)
         self.side_tabs.pack(fill="x", pady=(0, 16))
         remembered = ttk.Frame(self.side_tabs, padding=(0, 6, 0, 0))
@@ -805,6 +821,30 @@ class NavyaApp:
         self.goal.focus_set()
 
     # ----- theme --------------------------------------------------------
+    # ----- first-run welcome ------------------------------------------------
+    def open_welcome(self) -> None:
+        from navya.ui.welcome import Welcome, default_brain_check
+
+        if self.welcome is not None:
+            self.welcome.window.lift()
+            return
+        if self.root.state() == "iconic":
+            self.root.deiconify()
+        self.welcome = Welcome(self.root, current_mode=self.mode.get(), current_theme=self.theme,
+                               check=self._brain_check or default_brain_check,
+                               preview_theme=self.set_ui_theme, finish=self._welcomed)
+
+    def _welcomed(self, mode: str, theme: str) -> None:
+        self.welcome = None
+        self.mode.set(mode)
+        self.set_ui_theme(theme)
+        self.prefs.update(welcomed=True, mode=mode, theme=theme)
+        self.status.set("Ready. Say hi, or try one of the suggestions.")
+
+    def _remember_mode(self) -> None:
+        if self.prefs.mode != self.mode.get():
+            self.prefs.update(mode=self.mode.get())
+
     def _saved_theme(self) -> str:
         if self._prefs_path.exists():
             return self.prefs.theme
@@ -842,7 +882,8 @@ class NavyaApp:
             self.settings_panel = None
 
         self.settings_panel = SettingsPanel(self.root, self.prefs, self._apply_prefs, forget,
-                                            self.confirm, closed, shortcuts)
+                                            self.confirm, closed, shortcuts,
+                                            welcome=self.open_welcome)
 
     def set_ui_theme(self, name: str) -> None:
         if name == self.theme:
@@ -1052,6 +1093,63 @@ class NavyaApp:
         if self.confirm("Forget", f"Navya will forget: {fact}"):
             self._memory.forget(fact)
             self._refresh_memory()
+
+    def _history_command(self, action: str) -> Callable[[], None]:
+        return lambda: self.history_action(action, self._menu_row)
+
+    def _history_menu_at(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        row = self.history.identify_row(event.y)
+        if not row or row == "hint":
+            return
+        self.history.selection_set(row)
+        self._menu_row = row
+        self.history_menu.tk_popup(event.x_root, event.y_root)
+
+    def history_action(self, action: str, row: str) -> None:
+        """Right-click a past task: run it again, edit it first, or make it a routine."""
+
+        if not row or row == "hint" or not self.history.exists(row):
+            return
+        goal = str(self.history.item(row, "values")[1])
+        if action == "edit":
+            self._fill(goal)
+        elif action == "again":
+            if self._busy:
+                self.status.set("Wait for the current task to finish first.")
+                return
+            self.goal.delete("1.0", "end")
+            self.goal.insert("1.0", goal)
+            self.start()
+        elif action == "routine":
+            self._make_routine(goal)
+
+    def _make_routine(self, goal: str) -> None:
+        from datetime import datetime
+
+        from navya.schedule import ScheduleError
+
+        when = self.ask_text("Make it a routine",
+                             f"When should Navya do this?\n\n“{goal}”\n\n"
+                             "For example: every day at 9 am, every weekday at 6 pm, every "
+                             "Monday at 10.", "every day at 9 am")
+        if not when or not when.strip():
+            return
+        phrase = when.strip()
+        if not phrase.casefold().startswith(("every", "each", "daily")):
+            phrase = f"every day at {phrase.removeprefix('at ').strip()}"
+        try:
+            item = self._schedule.add("routine", goal, phrase, datetime.now())
+        except ScheduleError as exc:
+            self.chat.navya(f"I couldn't make that a routine: {exc}")
+            return
+        self._refresh_schedule()
+        self.chat.navya(f"Done. New routine: {describe(item)}. It shows under Scheduled; "
+                        "routines run in the background and never send messages.")
+
+    def _ask_text_dialog(self, title: str, prompt: str, default: str) -> str | None:
+        from tkinter import simpledialog
+
+        return simpledialog.askstring(title, prompt, initialvalue=default, parent=self.root)
 
     def _reuse_history(self, _event: object) -> None:
         selected = self.history.selection()

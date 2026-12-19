@@ -15,8 +15,10 @@ FONT = "Segoe UI"
 class SettingsPanel:
     def __init__(self, root: tk.Misc, prefs: Preferences, apply: Callable[[], None],
                  forget: Callable[[], int], confirm: Callable[[str, str], bool],
-                 on_close: Callable[[], None], shortcuts: str) -> None:
+                 on_close: Callable[[], None], shortcuts: str,
+                 welcome: Callable[[], None] | None = None) -> None:
         self.prefs, self.apply, self.forget = prefs, apply, forget
+        self.welcome = welcome
         self.confirm, self.on_close = confirm, on_close
         self.window = tk.Toplevel(root, bg=C["BG"])
         self.window.title("Navya settings")
@@ -58,6 +60,10 @@ class SettingsPanel:
         self.forget_button = ttk.Button(body, text="Forget everything Navya remembers",
                                         command=self.forget_everything)
         self.forget_button.pack(anchor="w")
+        if welcome is not None:
+            self.welcome_button = ttk.Button(body, text="Show the welcome again",
+                                             command=self.show_welcome)
+            self.welcome_button.pack(anchor="w", pady=(8, 0))
 
         buttons = ttk.Frame(body)
         buttons.pack(fill="x", pady=(20, 0))
@@ -71,6 +77,11 @@ class SettingsPanel:
                           pointer_speed=self.pointer_speed.get())
         self.apply()
         self.cancel()
+
+    def show_welcome(self) -> None:
+        self.cancel()
+        if self.welcome is not None:
+            self.welcome()
 
     def forget_everything(self) -> None:
         if self.confirm("Forget everything?",

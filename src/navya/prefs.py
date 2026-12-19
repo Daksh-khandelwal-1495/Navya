@@ -1,5 +1,5 @@
-"""Your saved choices for the desktop window: theme, custom instructions, auto-resume and
-pointer speed. Kept in data/ui.json; a missing or broken file just means the defaults."""
+"""Your saved choices for the desktop window: theme, custom instructions, auto-resume,
+pointer speed, the brain you picked and whether you've seen the welcome. Kept in data/ui.json; a missing or broken file just means the defaults."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 
 THEMES = ("dark", "light")
 POINTER_SPEEDS = {"instant": 0.0, "normal": 0.25, "slow": 0.7}  # seconds per glide
+BRAINS = ("Simple commands (no AI)", "Local AI agent", "Cloud AI agent")
 _MAX_INSTRUCTIONS = 2000
 
 
@@ -17,6 +18,7 @@ class Preferences:
         self.path = path
         self.theme, self.instructions = "dark", ""
         self.auto_resume, self.pointer_speed = False, "normal"
+        self.welcomed, self.mode = False, ""
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -33,6 +35,10 @@ class Preferences:
             self.auto_resume = values["auto_resume"]
         if values.get("pointer_speed") in POINTER_SPEEDS:
             self.pointer_speed = values["pointer_speed"]
+        if isinstance(values.get("welcomed"), bool):
+            self.welcomed = values["welcomed"]
+        if values.get("mode") in BRAINS:
+            self.mode = values["mode"]
 
     def update(self, **values: Any) -> None:
         self._apply(values)
@@ -41,6 +47,7 @@ class Preferences:
             self.path.write_text(json.dumps({
                 "theme": self.theme, "instructions": self.instructions,
                 "auto_resume": self.auto_resume, "pointer_speed": self.pointer_speed,
+                "welcomed": self.welcomed, "mode": self.mode,
             }, indent=2), encoding="utf-8")
         except OSError:
             pass  # a read-only data folder only loses the preference

@@ -150,10 +150,10 @@ easily offer, and into making the first hour with Navya easy.
    controls at once, with a short legend, building on Show me how's pointer. Read-only.
 3. ✅ **Mic in the quick bar:** a 🎤 button in the bar to speak a request or a steering note,
    like Skydive's bar.
-4. **First-run welcome:** three short steps the first time Navya opens: pick a brain (Simple,
+4. ✅ **First-run welcome:** three short steps the first time Navya opens: pick a brain (Simple,
    Local AI with a live Ollama check, or Cloud AI), a 20-second safety tour (dry run,
    approvals, Esc twice, privacy zones), and a theme.
-5. **Do it again, or make it a routine:** right-click a past task in Recent tasks to run it
+5. ✅ **Do it again, or make it a routine:** right-click a past task in Recent tasks to run it
    again or turn it into a daily routine.
 
-10.1, 10.2 and 10.3 done 2026-12-19 (Undo and Explain this screen checked live; mic tested with a fake listener). Next: 10.4 and 10.5.
+Phase 10 done 2026-12-19: Undo and Explain this screen checked live, the welcome checked on screen in both themes, the mic and right-click menu covered by tests.

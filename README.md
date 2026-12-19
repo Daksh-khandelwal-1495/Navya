@@ -55,6 +55,8 @@ Everything starts in **dry-run mode**: read-only tools run, anything that writes
 navya ui
 ```
 
+Prefer a double-click icon? Run `powershell -ExecutionPolicy Bypass -File .\scripts\make-shortcuts.ps1` once: it adds a **Navya** shortcut to your Desktop and Start menu that opens the window without a console.
+
 Type a task, pick one from **Try**, reuse one from **Recent tasks**, or press **Speak** and check the transcript. Choose Simple, Local AI or Cloud AI, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
 
 Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and returns Markdown: lines at the same height become table rows, so tables on screen stay tables. It and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.

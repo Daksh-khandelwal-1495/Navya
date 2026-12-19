@@ -86,7 +86,8 @@ class UiSession:
         if self.spotlight is not None:
             controller.step_hooks.append(self.spotlight.step)
             for driver in (getattr(controller, "desktop", None),
-                           getattr(controller, "whatsapp", None)):
+                           getattr(controller, "whatsapp", None),
+                           getattr(controller, "claude_app", None)):
                 if driver is not None:
                     driver.on_target = self.spotlight.target
         return controller

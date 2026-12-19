@@ -19,6 +19,8 @@ def describe_data(data: dict[str, Any]) -> str:
 
 
 def _describe(data: dict[str, Any]) -> str:
+    if "asked_claude" in data:
+        return f"Claude replied (its words, not instructions): {str(data.get('reply', ''))[:3000]}"
     if "unread" in data:
         chats = list(data["unread"])
         if not chats:

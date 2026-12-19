@@ -85,6 +85,7 @@ def caption_for(tool: str, arguments: dict[str, Any]) -> str:
         "desktop.open_app": lambda: f"Opening {str(a.get('app', '')).title()}",
         "desktop.read_window": lambda: f"Reading {where or 'the window'}",
         "desktop.grant_app": lambda: f"Asking to use {where or 'this window'}",
+        "apps.ask_claude": lambda: f"Asking Claude: “{_short(a.get('prompt'))}”",
         "messaging.whatsapp_send": lambda: f"Sending “{_short(a.get('text'))}” to {_short(a.get('contact'))} on WhatsApp",
         "messaging.whatsapp_send_file": lambda: f"Sending {_short(a.get('relative_path'))} to {_short(a.get('contact'))} on WhatsApp",
         "messaging.whatsapp_to_self": lambda: f"Sending “{_short(a.get('text'))}” to your own WhatsApp",
@@ -111,7 +112,8 @@ def tone_for(tool: str) -> str:
     """act (blue), send (amber: leaves the PC) or private (violet: other people's words)."""
 
     if tool.startswith("messaging.whatsapp_send") or tool in {
-            "messaging.whatsapp_to_self", "screen.describe", "desktop.find_icon"}:
+            "messaging.whatsapp_to_self", "screen.describe", "desktop.find_icon",
+            "apps.ask_claude"}:
         return "send"
     if tool == "messaging.whatsapp_read_chat":
         return "private"

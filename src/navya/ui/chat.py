@@ -47,6 +47,7 @@ STEP_WORDS = {
     "messaging.whatsapp_send_file": "Sending a file on WhatsApp",
     "messaging.whatsapp_read_chat": "Reading a WhatsApp chat",
     "messaging.whatsapp_unread": "Checking unread chats",
+    "apps.ask_claude": "Asking Claude in the Claude app",
 }
 
 

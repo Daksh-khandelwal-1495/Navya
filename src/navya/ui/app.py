@@ -50,6 +50,7 @@ EXAMPLES = (
     ("Calculator", "Use the calculator to multiply 12 by 3 and tell me the result"),
     ("Screen", "What does my screen say?"),
     ("WhatsApp (to me)", 'Send "hi, how are you?" to myself on WhatsApp'),
+    ("Ask Claude", "Ask Claude to suggest a fun name for my desktop assistant"),
 )
 STATE_ICON = {"completed": "✓", "failed": "✕", "cancelled": "■", "needs_user_input": "…"}
 MARKS = {"step": "  ○ ", "result": "  ✓ ", "skipped": "  – ", "error": "  ✕ ", "warning": "  ! "}

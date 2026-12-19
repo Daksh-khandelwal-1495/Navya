@@ -40,6 +40,13 @@ from navya.schedule import ScheduleStore, register_schedule_tools
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
 from navya.skillpacks import SkillTrust, discover
 from navya.tools.browser import BrowserService, register_browser_tool
+from navya.tools.claude_app import (
+    ASK_TOOL,
+    ClaudeAppAsker,
+    PywinautoClaude,
+    claude_app_enabled,
+    register_claude_app_tool,
+)
 from navya.tools.desktop import (
     DesktopAccessError,
     DesktopService,
@@ -170,6 +177,10 @@ def build_controller(
         )
         if contact_messaging_enabled():
             allowed_external = allowed_external | {SEND_TOOL, FILE_TOOL}
+    claude_app = PywinautoClaude()
+    if claude_app_enabled():
+        register_claude_app_tool(registry, ClaudeAppAsker(claude_app))
+        allowed_external = allowed_external | {ASK_TOOL}
     if os.environ.get("NAVYA_CLOUD_SHARE_SCREENSHOTS") == "1":
         try:
             vision = OpenAICompatibleModel.nvidia_from_env()
@@ -199,6 +210,7 @@ def build_controller(
     controller.memory = memory_store  # type: ignore[attr-defined]  # matched facts for "my ..."
     controller.desktop = desktop  # type: ignore[attr-defined]  # Spotlight hooks onto it
     controller.whatsapp = whatsapp  # type: ignore[attr-defined]
+    controller.claude_app = claude_app  # type: ignore[attr-defined]
     return controller
 
 
@@ -236,7 +248,8 @@ def _start_spotlight(controller: TaskController, wanted: bool) -> Any:
     if light is None:
         return None
     controller.step_hooks.append(light.step)
-    for driver in (getattr(controller, "desktop", None), getattr(controller, "whatsapp", None)):
+    for driver in (getattr(controller, "desktop", None), getattr(controller, "whatsapp", None),
+                   getattr(controller, "claude_app", None)):
         if driver is not None:
             driver.on_target = light.target
     return background
@@ -294,7 +307,8 @@ def make_planner(kind: str) -> Planner:
     max_steps = controller.settings.max_steps
     infos = tool_infos(controller.registry)
     if kind == "rules":
-        return RulePlanner(allow_self_message=self_messaging_enabled())
+        return RulePlanner(allow_self_message=self_messaging_enabled(),
+                           allow_claude_app=claude_app_enabled())
     if kind == "mock":
         return MockPlanner()
     if kind == "ollama":

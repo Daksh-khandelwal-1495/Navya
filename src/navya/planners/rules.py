@@ -44,7 +44,8 @@ _SEND_PHRASE = re.compile(
 
 
 _STATED = re.compile(
-    r"\"([^\"]+)\"|“([^”]+)”|(?<!\w)'([^']+)'(?!\w)"  # quoted
+    r"\bask\s+claude\b(?:\s+to\b)?[\s,:]+(.+)$"  # "ask Claude to ...": what to ask
+    r"|\"([^\"]+)\"|“([^”]+)”|(?<!\w)'([^']+)'(?!\w)"  # quoted
     r"|:\s*(.+)$"  # after a colon
     r"|\b(?:saying|that\s+says|to\s+say|with\s+the\s+(?:text|message))\s+(.+)$"
     r"|\b(?:tell|let)\b.*?\bthat\s+(.+)$",
@@ -57,6 +58,16 @@ def stated_content(goal: str) -> str:
     colon, or after 'saying' / 'tell ... that'."""
 
     return " | ".join(next(g for g in m.groups() if g) for m in _STATED.finditer(goal))
+
+
+_ASK_CLAUDE = re.compile(r"^\s*ask\s+claude\b(?:\s+to\b)?[\s,:]+(.+)$", re.IGNORECASE | re.DOTALL)
+
+
+def claude_prompt(goal: str) -> str:
+    """'Ask Claude to write a haiku' -> 'write a haiku'; '' when it is not such a request."""
+
+    match = _ASK_CLAUDE.match(goal)
+    return match.group(1).strip().strip("\"“”") if match else ""
 
 
 def is_self_message(goal: str) -> bool:
@@ -97,7 +108,8 @@ def is_prohibited(goal: str, allow_self_message: bool = False,
 class RulePlanner:
     """Maps recognised phrasings to typed tool calls; never invents capabilities."""
 
-    def __init__(self, allow_self_message: bool = False) -> None:
+    def __init__(self, allow_self_message: bool = False, allow_claude_app: bool = False) -> None:
+        self.allow_claude_app = allow_claude_app
         self.allow_self_message = allow_self_message
 
     def plan(self, goal: str) -> TaskPlan:
@@ -127,6 +139,13 @@ class RulePlanner:
                 summary="Send one WhatsApp message to your own chat (needs your approval).",
                 steps=[_step("messaging.whatsapp_to_self", {"text": message},
                              "The message appears in your own chat.")],
+            )
+
+        if self.allow_claude_app and (asked := claude_prompt(text)):
+            return TaskPlan(
+                goal=text,
+                summary="Ask Claude in the Claude app (needs your approval).",
+                steps=[_step("apps.ask_claude", {"prompt": asked}, "Claude's reply is read back.")],
             )
 
         steps: list[ToolCall] = []

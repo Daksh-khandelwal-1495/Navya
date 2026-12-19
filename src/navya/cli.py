@@ -6,6 +6,7 @@ import dataclasses
 import json
 import os
 import signal
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -219,6 +220,39 @@ def confirm_live() -> None:
     if typer.prompt("Type LIVE to continue").strip() != "LIVE":
         console.print("Live mode not enabled.", markup=False)
         raise typer.Exit(code=2)
+
+
+def _start_spotlight(controller: TaskController, wanted: bool) -> Any:
+    """Spotlight on its own thread for a terminal run; None when off or unavailable."""
+
+    from navya.spotlight import spotlight_enabled
+
+    if not wanted or not spotlight_enabled():
+        return None
+    from navya.ui.spotlight_thread import BackgroundSpotlight
+
+    background = BackgroundSpotlight()
+    light = background.start()
+    if light is None:
+        return None
+    controller.step_hooks.append(light.step)
+    for driver in (getattr(controller, "desktop", None), getattr(controller, "whatsapp", None)):
+        if driver is not None:
+            driver.on_target = light.target
+    return background
+
+
+def _print_receipt(plan: TaskPlan, result: TaskResult, settings: Settings, engine: Any,
+                   seconds: float, answer: str) -> None:
+    from navya.receipt import model_label, receipt_for_task
+
+    try:
+        _data, path = receipt_for_task(plan, result, settings.data_dir, model_label(engine),
+                                       bool(getattr(engine, "remote", True)), seconds, answer)
+    except Exception as exc:  # noqa: BLE001 - a receipt never fails the task
+        console.print(f"Could not make the task receipt: {scrub(str(exc))}", markup=False)
+        return
+    console.print(f"Task receipt: {path}", markup=False)
 
 
 def cli_approver(request: ApprovalRequest) -> bool:
@@ -837,6 +871,8 @@ def agent(
     model: Annotated[str, typer.Option("--model", help="ollama (local), cloud or nvidia.")] = "ollama",
     live: Annotated[bool, LIVE_OPTION] = False,
     keep_screenshots: Annotated[bool, KEEP_OPTION] = False,
+    spotlight: Annotated[bool | None, typer.Option(
+        "--spotlight/--no-spotlight", help="Show each step on screen (default: on with --live).")] = None,
 ) -> None:
     """Let a language model work step by step; policy and approvals still apply."""
 
@@ -854,9 +890,17 @@ def agent(
     settings = controller.settings
     shots_dir = settings.data_dir / "screenshots"
     before = _screenshots(shots_dir)
-    with stop_controls(settings, watch_user=live) as token:
-        outcome = Agent(engine, controller, infos).run(goal.strip(), token)
+    light = _start_spotlight(controller, live if spotlight is None else spotlight)
+    started = time.monotonic()
+    try:
+        with stop_controls(settings, watch_user=live) as token:
+            outcome = Agent(engine, controller, infos).run(goal.strip(), token)
+    finally:
+        if light is not None:
+            light.stop()
     _finish_screenshots(shots_dir, before, keep_screenshots)
+    _print_receipt(outcome.plan, outcome.as_result(), settings, engine, time.monotonic() - started,
+                   outcome.answer)
     TaskHistory(settings.data_dir / "history.db", settings.history_retention_days).record(
         outcome.plan, outcome.as_result()
     )

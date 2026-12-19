@@ -167,3 +167,25 @@ def test_a_dry_run_receipt_shows_previews_and_no_spotlight_targets(tmp_path: Pat
     session.run("Create a file named a.txt with text: hi", MODES[0], live=False)
     assert session.last_receipt_data is not None
     assert [s.status for s in session.last_receipt_data.steps] == ["previewed"]
+
+
+def test_terminal_agent_runs_print_a_receipt(tmp_path: Path, monkeypatch) -> None:
+    import json as _json
+
+    from typer.testing import CliRunner
+
+    from navya import cli
+
+    class Model:
+        remote = False
+        model = "qwen2.5:3b"
+
+        def complete(self, *_a, **_k) -> str:
+            return _json.dumps({"done": True, "answer": "Nothing to do.", "steps": []})
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "make_model", lambda *_a, **_k: Model())
+    result = CliRunner().invoke(cli.app, ["agent", "say hello", "--no-spotlight"])
+    assert result.exit_code == 0, result.output
+    assert "Task receipt:" in result.output
+    assert list((tmp_path / "data" / "receipts").glob("receipt-*.png"))

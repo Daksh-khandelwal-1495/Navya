@@ -7,7 +7,7 @@ A Windows-first, local-first desktop agent inspired by modern computer-use assis
 ## Watch it work. Keep the receipt.
 
 - **Spotlight:** before each step Navya says what it is about to do in a caption ("Typing “3” into Hours"). When it acts on a control, the screen dims except that control, which gets a glowing ring, and Navya pauses a beat so you can follow. Blue means it acts on this PC, **amber means something leaves your PC** (a WhatsApp message, a screenshot to cloud vision), violet means it is reading other people's words. Clicks pass straight through, and Navya's own screen reading never sees the overlay. Switch it off with the **Spotlight** switch or `NAVYA_SPOTLIGHT=0`; slow it down for filming with `NAVYA_SPOTLIGHT_BEAT=1.2`.
-- **Task Receipt:** after every task in the window, a shareable card lists each step, what you approved, **exactly what left your PC** and what stayed local, sealed with the verified audit-log fingerprint. Receipts are saved in `data/receipts/`.
+- **Task Receipt:** after every task in the window, a shareable card lists each step, what you approved, **exactly what left your PC** and what stayed local, sealed with the verified audit-log fingerprint. Receipts are saved in `data/receipts/`. Terminal runs get both too: `navya agent "..." --live` shows Spotlight (or pass `--spotlight` / `--no-spotlight`) and prints the receipt's path.
 
 ![A Task Receipt](docs/img/task-receipt.png)
 

@@ -264,3 +264,20 @@ def save_receipt(image: Image.Image, folder: Path) -> Path:
     path = folder / f"receipt-{datetime.now():%Y%m%d-%H%M%S-%f}.png"
     image.save(path, format="PNG")
     return path
+
+
+def receipt_for_task(plan: TaskPlan, result: TaskResult, data_dir: Path, model: str, remote: bool,
+                     seconds: float, answer: str = "") -> tuple[Receipt, Path]:
+    """Build, draw and save the receipt for one task; returns it and the PNG path."""
+
+    data = build_receipt(plan, result, data_dir / "audit.jsonl", model=model, remote=remote,
+                         seconds=seconds, answer=answer)
+    return data, save_receipt(render_receipt(data), data_dir / "receipts")
+
+
+def model_label(model: Any) -> str:
+    """'Nemotron', 'qwen2.5:3b'... for the receipt."""
+
+    inner = getattr(model, "strong", model)
+    name = str(getattr(inner, "model", "") or type(inner).__name__)
+    return "Nemotron" if "nemotron" in name.lower() else name.split("/")[-1][:30]

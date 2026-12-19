@@ -204,3 +204,24 @@ def test_window_tasks_hook_the_spotlight_onto_desktop_and_whatsapp(tmp_path) -> 
     assert controller.desktop.on_target == light.target
     assert controller.whatsapp.on_target == light.target
     assert light.step in controller.step_hooks
+
+
+def test_terminal_spotlight_thread_exits_cleanly() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import time\n"
+        "from navya.ui.spotlight_thread import BackgroundSpotlight\n"
+        "b = BackgroundSpotlight(); light = b.start()\n"
+        "if light is not None:\n"
+        "    light.beat = 0\n"
+        "    light.step('desktop.click', {'window_title': 'Calculator', 'control_name': 'Seven'})\n"
+        "    light.target((10, 10, 60, 40)); time.sleep(0.2)\n"
+        "b.stop(); assert not b._thread.is_alive()\n"
+        "print('clean')\n"
+    )
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                         check=False)
+    assert run.returncode == 0, run.stderr
+    assert "clean" in run.stdout and "Tcl_AsyncDelete" not in run.stderr

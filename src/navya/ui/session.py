@@ -14,6 +14,7 @@ from navya.audit import redact, scrub
 from navya.controller import Approver, CancellationToken, TaskController
 from navya.history import TaskHistory
 from navya.observe import describe
+from navya.receipt import model_label as receipt_model_label
 from navya.schemas import TaskPlan, TaskResult
 
 # label -> (kind, model or planner name)
@@ -39,16 +40,6 @@ def default_mode() -> str:
     if os.environ.get("NAVYA_OLLAMA_MODEL"):
         return "Local AI agent"
     return MODES[0]
-
-
-def _model_label(model: Any) -> str:
-    """'Nemotron Ultra', 'qwen2.5:3b'... for the receipt."""
-
-    inner = getattr(model, "strong", model)
-    name = str(getattr(inner, "model", "") or type(inner).__name__)
-    if "nemotron" in name.lower():
-        return "Nemotron"
-    return name.split("/")[-1][:30]
 
 
 class UiSession:
@@ -161,7 +152,7 @@ class UiSession:
             infos = [t for t in cli.tool_infos(controller.registry) if t.name != "system.echo"]
             model = cli.make_model(name, infos)
             remote = bool(getattr(model, "remote", True))
-            model_label = _model_label(model)
+            model_label = receipt_model_label(model)
             if name == "cloud":
                 self.emit("Your task and tool results are sent to a remote model.", "warning")
             outcome = Agent(model, controller, infos).run(goal, self._token, history=self.history)
@@ -187,13 +178,11 @@ class UiSession:
                  remote: bool, seconds: float, answer: str) -> None:
         """Save a Task Receipt card; a failure here never fails the task."""
 
-        from navya.receipt import build_receipt, render_receipt, save_receipt
+        from navya.receipt import receipt_for_task
 
         try:
-            data = build_receipt(plan, result, settings.data_dir / "audit.jsonl", model=model,
-                                 remote=remote,
-                                 seconds=seconds, answer=answer)
-            path = save_receipt(render_receipt(data), settings.data_dir / "receipts")
+            data, path = receipt_for_task(plan, result, settings.data_dir, model, remote, seconds,
+                                          answer)
         except Exception as exc:  # noqa: BLE001
             self.emit(f"Could not make the task receipt: {scrub(str(exc))}", "warning")
             return

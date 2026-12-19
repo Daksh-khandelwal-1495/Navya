@@ -391,6 +391,9 @@ class FakeWhatsApp:
     def open_match(self, match: Any) -> None:
         self.open_chat = match.name
 
+    def unread_chats(self) -> list[tuple[str, int]]:
+        return [("Mom", 2), ("Priya Sharma", 1)]
+
     def chat_state(self) -> Any:
         from navya.tools.messaging import ChatState
 

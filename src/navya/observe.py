@@ -19,6 +19,12 @@ def describe_data(data: dict[str, Any]) -> str:
 
 
 def _describe(data: dict[str, Any]) -> str:
+    if "unread" in data:
+        chats = list(data["unread"])
+        if not chats:
+            return "no unread chats"
+        unread_names = ", ".join(f"{c['chat']} ({c['messages']})" for c in chats)
+        return f"{len(chats)} chat{'' if len(chats) == 1 else 's'} with unread messages (names only): {unread_names}"
     if "messages" in data and "chat" in data:
         rows = list(data["messages"])
         lines = [f"[{m.get('time', '')}] {m.get('from', '')}: {m.get('text', '')}" for m in rows]

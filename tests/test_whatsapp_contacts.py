@@ -251,7 +251,10 @@ def test_whatsapp_requests_route_to_the_right_tools() -> None:
     own = 'Send "hi" to myself on WhatsApp'
     assert [r.tools for r in requirements(own, router.route(own))] == [frozenset({SELF_MESSAGE_TOOL})]
     read = "Summarise my WhatsApp chat with Mom"
-    assert [r.tools for r in requirements(read, router.route(read))] == [frozenset({READ_TOOL})]
+    from navya.tools.messaging import UNREAD_TOOL
+
+    assert [r.tools for r in requirements(read, router.route(read))] == [
+        frozenset({READ_TOOL, UNREAD_TOOL})]
 
 
 def test_models_say_whether_they_are_remote() -> None:
@@ -304,9 +307,44 @@ def test_navya_offers_each_whatsapp_ability_only_when_turned_on(monkeypatch, tmp
     ("Today Club", "Today Club"),
 ])
 def test_chat_titles_lose_their_date(label: str, name: str) -> None:
-    from navya.tools.messaging import _DATE_TAIL
+    from navya.tools.messaging import chat_title
 
-    assert _DATE_TAIL.sub("", " ".join(label.replace("\u202f", " ").split())) == name
+    assert chat_title(label) == (name, 0)
+
+
+@pytest.mark.parametrize("label, title", [
+    ("1 unread message Mom 12/12/2026", ("Mom", 1)),
+    ("12 unread messages Priya Sharma 7:02\u202fpm", ("Priya Sharma", 12)),
+    ("3 people Yesterday", ("3 people", 0)),
+])
+def test_unread_chats_are_still_found_by_name(label: str, title: tuple[str, int]) -> None:
+    from navya.tools.messaging import chat_title
+
+    assert chat_title(label) == title
+
+
+def test_lists_unread_chats_by_name_without_message_text() -> None:
+    service, app = messenger()
+    data = service.unread()
+    assert data["unread"] == [{"chat": "Mom", "messages": 2}, {"chat": "Priya Sharma", "messages": 1}]
+    assert data["private"] is True and app.sent == []
+    from navya.observe import describe_data
+
+    text = describe_data(data)
+    assert text.startswith("2 chats with unread messages (names only): Mom (2), Priya Sharma (1)")
+    assert describe_data({**data, "unread": []}) == "no unread chats"
+
+
+def test_the_unread_tool_is_read_only(tmp_path: Path) -> None:
+    from navya.registry import ToolRegistry
+    from navya.schemas import RiskLevel
+    from navya.tools.messaging import UNREAD_TOOL
+    from navya.tools.workspace import WorkspaceService
+
+    registry = ToolRegistry()
+    register_whatsapp_tools(registry, messenger()[0], WorkspaceService(tmp_path), send=False)
+    assert registry.get(UNREAD_TOOL).risk is RiskLevel.READ_ONLY
+    assert registry.get(UNREAD_TOOL).handler({})["unread"][0]["chat"] == "Mom"
 
 
 @pytest.mark.parametrize("seen, empty", [
@@ -342,3 +380,34 @@ def test_a_request_without_a_message_does_not_demand_a_send() -> None:
 
     goal = "Reply to Mom on WhatsApp with whatever she needs"
     assert requirements(goal, KeywordRouter().route(goal)) == []
+
+
+def test_sharing_unread_chat_names_with_the_cloud_is_asked_in_plain_words(tmp_path: Path) -> None:
+    import json
+
+    from navya.agent import Agent
+    from navya.planners.model import ToolInfo
+    from navya.tools.messaging import UNREAD_TOOL
+
+    asked: list = []
+    model = _Script()
+    model.replies = [
+        json.dumps({"done": False, "answer": "", "steps": [
+            {"name": UNREAD_TOOL, "arguments": {}, "expected_outcome": "o"}]}),
+        json.dumps({"done": True, "answer": "Two chats", "steps": []}),
+    ]
+    controller = contact_runtime(tmp_path, FakeWhatsApp(), approver=lambda r: asked.append(r) or False)
+    Agent(model, controller, [ToolInfo(UNREAD_TOOL, "unread", {})]).run(
+        "Who has unread messages for me on WhatsApp?")
+    assert "names of 2 chats with unread messages" in asked[0].consequence
+    assert "Priya" not in model.prompts[1]
+
+
+def test_unread_questions_route_to_the_unread_tool() -> None:
+    from navya.skills import KeywordRouter, requirements
+    from navya.tools.messaging import UNREAD_TOOL
+
+    goal = "Who has unread messages for me on WhatsApp?"
+    skill = KeywordRouter().route(goal)
+    assert UNREAD_TOOL in skill.tools
+    assert any(UNREAD_TOOL in r.tools for r in requirements(goal, skill))

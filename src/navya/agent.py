@@ -470,7 +470,10 @@ class Agent:
             if not getattr(self.model, "remote", True):
                 return True  # a local model: nothing leaves this PC
             chat = str(item.data.get("chat", ""))
-            count = len(item.data.get("messages", []))
+            unread = item.data.get("unread")
+            count = len(unread if unread is not None else item.data.get("messages", []))
+            what = (f"the names of {count} chats with unread messages" if unread is not None
+                    else f"the text of {count} messages from your chat with {chat}")
             key = f"{call.name}:{chat}"
             if key not in shared:
                 request = ApprovalRequest(
@@ -479,9 +482,8 @@ class Agent:
                     target=json.dumps({"chat": chat, "messages": count,
                                        "sent to": "the cloud model"}),
                     operation="Share this WhatsApp chat with the cloud model?",
-                    consequence=f"Sends the text of {count} messages from your chat with {chat} "
-                    "to the cloud AI model so it can answer. Deny to keep them on this PC. "
-                    "(risk: privacy)",
+                    consequence=f"Sends {what} to the cloud AI model so it can answer. Deny to "
+                    "keep them on this PC. (risk: privacy)",
                     expires_at=time.time() + 120,
                     nonce=secrets.token_hex(16),
                 )
@@ -510,7 +512,9 @@ class Agent:
                 )
                 seen = describe_data(item.data) if item.success else item.message
                 if item.success and item.data.get("private") and not may_share(call, item):
-                    seen = (f"read the chat with {item.data.get('chat', '')}, but it was not shared "
+                    source = ("your chat list" if "unread" in item.data
+                              else f"the chat with {item.data.get('chat', '')}")
+                    seen = (f"read {source}, but it was not shared "
                             "with the cloud model because the user declined; say you cannot "
                             "answer from it without their OK")
                 entry = {

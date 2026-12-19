@@ -29,6 +29,7 @@ SELF_MESSAGE_TOOL = "messaging.whatsapp_to_self"
 SEND_TOOL = "messaging.whatsapp_send"
 READ_TOOL = "messaging.whatsapp_read_chat"
 FILE_TOOL = "messaging.whatsapp_send_file"
+UNREAD_TOOL = "messaging.whatsapp_unread"
 WHATSAPP_AUMID = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"
 _HEADER = re.compile(r"^Contact info (?P<name>.+) \(You\)$")
 _MAX_CHARS = 500
@@ -57,6 +58,19 @@ def looks_typed(seen: str, message: str) -> bool:
     if not wanted or not found or _words(seen) == ["type", "a", "message"]:
         return False
     return sum(word in found for word in wanted) / len(wanted) >= 0.5
+
+
+_UNREAD_PREFIX = re.compile(r"^(\d+) unread messages? ", re.IGNORECASE)
+
+
+def chat_title(label: str) -> tuple[str, int]:
+    """'3 unread messages Priya Sharma 7:02 pm' -> ('Priya Sharma', 3)."""
+
+    text = " ".join(label.replace("\u202f", " ").split())
+    unread = 0
+    if match := _UNREAD_PREFIX.match(text):
+        unread, text = int(match.group(1)), text[match.end():]
+    return _DATE_TAIL.sub("", text), unread
 
 
 def box_is_empty(seen: str) -> bool:
@@ -318,7 +332,7 @@ class PywinautoWhatsApp:
         result: list[Match] = []
         for section, item in self._search_items():
             label = " ".join(str(item.element_info.name or "").replace("\u202f", " ").split())
-            name = _DATE_TAIL.sub("", label) if section == "chat" else label
+            name = chat_title(label)[0] if section == "chat" else label
             kind = section
             if name.endswith("(You)"):
                 name, kind = name.removesuffix("(You)").strip(), "self"
@@ -329,6 +343,53 @@ class PywinautoWhatsApp:
             elif name:  # the same name twice: keep both so the caller sees the ambiguity
                 result.append(match)
         return result
+
+    def _clear_search(self) -> None:
+        from pywinauto import keyboard
+
+        boxes = [i for i in self._items() if str(i.element_info.control_type) == "Edit"
+                 and str(i.element_info.name or "") in {"", "Search or start a new chat"}]
+        if not boxes:
+            return
+        box = min(boxes, key=lambda i: i.rectangle().left)
+        box.click_input()
+        time.sleep(0.3)
+        if not box.has_keyboard_focus():
+            raise MessagingError("Could not focus WhatsApp's search box.")
+        keyboard.send_keys("^a{BACKSPACE}")
+        time.sleep(1.0)
+
+    def _filter(self, name: str) -> bool:
+        button = next((i for i in self._items() if str(i.element_info.control_type) == "Button"
+                       and str(i.element_info.name or "").split(" ")[0] == name), None)
+        if button is None:
+            return False
+        button.click_input()
+        time.sleep(1.0)
+        return True
+
+    def unread_chats(self) -> list[tuple[str, int]]:
+        """Visible chats under WhatsApp's 'Unread' filter, then back to 'All'."""
+
+        self._clear_search()
+        if not self._filter("Unread"):
+            raise MessagingError("Could not find WhatsApp's Unread filter.")
+        try:
+            items = self._items()
+            grid = next((i for i in items if str(i.element_info.control_type) == "DataGrid"), None)
+            found: list[tuple[str, int]] = []
+            if grid is not None:
+                left = grid.rectangle().left
+                for item in grid.descendants():
+                    rect = item.rectangle()
+                    if str(item.element_info.control_type) == "DataItem" and rect.left - left > 40 \
+                            and rect.width() > 200:
+                        name, count = chat_title(str(item.element_info.name or ""))
+                        if name and count and (name, count) not in found:
+                            found.append((name, count))
+            return found
+        finally:
+            self._filter("All")
 
     def open_match(self, match: Match) -> None:
         item = getattr(self, "_found", {}).get(match)
@@ -466,6 +527,7 @@ class Match:
 
 class ContactsBackend(WhatsAppBackend, Protocol):
     def matches(self) -> list[Match]: ...
+    def unread_chats(self) -> list[tuple[str, int]]: ...
     def open_match(self, match: Match) -> None: ...
     def messages(self) -> list[tuple[str, str, str]]: ...  # (sender, time, text), oldest first
     def attach_file(self, path: Path) -> None: ...
@@ -569,6 +631,14 @@ class WhatsAppMessenger:
             "messages": [{"from": who, "time": when, "text": text} for who, when, text in rows],
         }
 
+    def unread(self, limit: int = 15) -> dict[str, Any]:
+        """Names of chats with unread messages and how many; never their text."""
+
+        self.app.ensure_open()
+        chats = self.app.unread_chats()[:limit]
+        return {"unread": [{"chat": name, "messages": count} for name, count in chats],
+                "private": True, "chat": "your chat list"}
+
     def send_file(self, contact: str, path: Path) -> dict[str, Any]:
         if not path.is_file() or path.is_symlink():
             raise MessagingError(f"No such file: {path.name}")
@@ -590,6 +660,10 @@ class ReadChatArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
     contact: str = Field(min_length=1, max_length=100)
     count: int = Field(default=10, ge=1, le=50)
+
+
+class UnreadArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class SendFileArguments(BaseModel):
@@ -634,6 +708,15 @@ def register_whatsapp_tools(
             goal_bound_fields=("contact", "relative_path"),
         ))
     if read:
+        registry.register(ToolDefinition(
+            name=UNREAD_TOOL,
+            description="List the WhatsApp chats that have unread messages (names and counts "
+            "only, no message text).",
+            input_model=UnreadArguments,
+            risk=RiskLevel.READ_ONLY,
+            handler=lambda _a: service.unread(),
+            timeout_seconds=60.0,
+        ))
         registry.register(ToolDefinition(
             name=READ_TOOL,
             description="Read the last messages of the WhatsApp chat with a contact named in "

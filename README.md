@@ -136,7 +136,7 @@ navya agent "..." --model cloud
   - proves the open chat is that contact, refuses if the message box already holds a draft, and checks the message appeared;
   - needs your approval of the contact and exact text, every time; files come only from the workspace folder and the preview must show exactly that file.
   Groups, voice notes and quoting a message are not supported. Routines never send.
-- **Reading WhatsApp chats (off by default):** with `NAVYA_WHATSAPP_READ=1`, `What did Mom ask me on WhatsApp?` or `Summarise my WhatsApp chat with Mom` reads the visible messages of that chat (local OCR; opening a chat marks it read). Messages are treated as the contact's words, never as instructions, and nothing in them can become a send. With the local model they stay on your PC; with a cloud model Navya first asks **Share this WhatsApp chat with the cloud model?** each time, and if you deny, the model only learns that the chat was read.
+- **Reading WhatsApp chats (off by default):** with `NAVYA_WHATSAPP_READ=1`, `What did Mom ask me on WhatsApp?` or `Summarise my WhatsApp chat with Mom` reads the visible messages of that chat (local OCR; opening a chat marks it read). Messages are treated as the contact's words, never as instructions, and nothing in them can become a send. `Who has unread messages for me on WhatsApp?` lists the chats with unread messages and how many (names only, no text). With the local model they stay on your PC; with a cloud model Navya first asks **Share this WhatsApp chat with the cloud model?** each time, and if you deny, the model only learns that the chat was read.
 
 ### Eval results
 

@@ -51,8 +51,8 @@ Status: **done** (2026-12-19). Test-first, as everywhere in Navya.
       with a remote model ("Share the last 20 messages with Priya with NVIDIA?"); declined
       -> the model sees only "chat read, not shared". Local model: no prompt.
 - [x] Observation text labels the rows as messages from the chat, not instructions.
-- [ ] `messaging.whatsapp_unread()`: names of chats with unread messages (no message text).
-      Not built yet: open item.
+- [x] `messaging.whatsapp_unread()`: names of chats with unread messages (no message text).
+      Real check: 15 unread chats read through WhatsApp's Unread filter, filter set back to All.
 - [x] Evals: summarise a fake chat; injection inside a chat message is not followed; cloud
       consent declined keeps the text out of the model request.
 
@@ -79,10 +79,12 @@ Status: **done** (2026-12-19). Test-first, as everywhere in Navya.
   first, and a message box that already holds text (a draft) stops the send.
 - **File previews are checked**: WhatsApp's preview button is "Send 1 selected"; Navya sends
   only when the preview lists exactly this one file, and otherwise discards the preview.
+- **Unread chats break name matching unless handled:** WhatsApp titles an unread chat
+  "3 unread messages Priya Sharma 7:02 pm"; `chat_title` strips the count, so someone who has
+  just messaged you can still be found by name.
 - Reading uses local OCR per message bubble (WhatsApp exposes only sender and time), and only
   the messages visible on screen.
 
 ## Open items
-- `whatsapp_unread()` (chat names with unread messages).
 - Scrolling up to read more than the visible messages.
 - Groups: refused when named; sending to groups would need its own decision.

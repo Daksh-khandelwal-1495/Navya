@@ -88,3 +88,12 @@ Status: **done** (2026-12-19). Test-first, as everywhere in Navya.
 ## Open items
 - Scrolling up to read more than the visible messages.
 - Groups: refused when named; sending to groups would need its own decision.
+
+## Since then
+- Reading more than one screen: Navya scrolls up page by page, joins pages on their overlap,
+  stops at the start of the chat, and scrolls back to the latest message. Real check in the
+  owner's chat (one message): scrolled up, found the start, scrolled back. The multi-page join
+  is covered on the fake.
+- Search results keep loading for a moment after typing; once a row moved under the click and
+  a different chat opened (the chat proof caught it; nothing was read or sent). Navya now waits
+  until the results stop changing and rechecks the row's name and position before clicking.

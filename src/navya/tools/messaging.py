@@ -327,10 +327,28 @@ class PywinautoWhatsApp:
                 found.append((section, item))
         return found
 
+    @staticmethod
+    def _snapshot(found: list[tuple[str, Any]]) -> list[tuple[str, str, Any]]:
+        return [(section, str(item.element_info.name or ""), item.rectangle()) for section, item
+                in found]
+
+    def _settled_results(self, tries: int = 6) -> list[tuple[str, Any]]:
+        """Search results once they stop moving: they keep loading for a moment after typing."""
+
+        found = self._search_items()
+        for _ in range(tries):
+            time.sleep(0.5)
+            again = self._search_items()
+            if self._snapshot(again) == self._snapshot(found):
+                return again
+            found = again
+        raise MessagingError("WhatsApp's search results kept changing; nothing was opened.")
+
     def matches(self) -> list[Match]:
         self._found: dict[Match, Any] = {}
+        self._where: dict[Match, tuple[str, Any]] = {}
         result: list[Match] = []
-        for section, item in self._search_items():
+        for section, item in self._settled_results():
             label = " ".join(str(item.element_info.name or "").replace("\u202f", " ").split())
             name = chat_title(label)[0] if section == "chat" else label
             kind = section
@@ -339,6 +357,7 @@ class PywinautoWhatsApp:
             match = Match(name, kind)
             if name and match not in self._found:
                 self._found[match] = item
+                self._where[match] = (str(item.element_info.name or ""), item.rectangle())
                 result.append(match)
             elif name:  # the same name twice: keep both so the caller sees the ambiguity
                 result.append(match)
@@ -395,6 +414,11 @@ class PywinautoWhatsApp:
         item = getattr(self, "_found", {}).get(match)
         if item is None:
             raise MessagingError(f"Could not find {match.name} in WhatsApp's results.")
+        label, rect = getattr(self, "_where", {}).get(match, ("", None))
+        if rect is not None and (str(item.element_info.name or "") != label
+                                 or item.rectangle() != rect):
+            raise MessagingError("WhatsApp's search results moved before Navya could open "
+                                 f"{match.name}; nothing was opened. Try again.")
         self._show(item)
         item.click_input()
 
@@ -423,6 +447,25 @@ class PywinautoWhatsApp:
             if text:
                 found.append((sender, when, text))
         return found
+
+    def scroll_messages(self, up: bool) -> None:
+        """Up: about two-thirds of a screen of older messages. Down: back to the latest."""
+
+        from pywinauto import mouse
+
+        header = next(i for i in self._items() if str(i.element_info.control_type) == "Button"
+                      and str(i.element_info.name or "").startswith("Contact info "))
+        box = self._message_box().rectangle()
+        middle = ((box.left + box.right) // 2, (header.rectangle().bottom + box.top) // 2)
+        if up:
+            self._scrolled = getattr(self, "_scrolled", 0) + 1
+            mouse.scroll(coords=middle, wheel_dist=5)
+        else:
+            for _ in range(getattr(self, "_scrolled", 0) + 2):
+                mouse.scroll(coords=middle, wheel_dist=-10)
+                time.sleep(0.1)
+            self._scrolled = 0
+        time.sleep(0.6)
 
     def attach_file(self, path: Path) -> None:
         from pywinauto import Desktop, keyboard
@@ -533,6 +576,18 @@ class ContactsBackend(WhatsAppBackend, Protocol):
     def attach_file(self, path: Path) -> None: ...
 
 
+Message = tuple[str, str, str]
+
+
+def merge_pages(older: list[Message], newer: list[Message]) -> list[Message]:
+    """Join two screenfuls of a chat on their longest overlap (older one scrolled up)."""
+
+    for size in range(min(len(older), len(newer)), 0, -1):
+        if older[-size:] == newer[:size]:
+            return [*older, *newer[size:]]
+    return [*older, *newer]
+
+
 def _same_name(a: str, b: str) -> bool:
     """Names match on their words: case, punctuation and emoji are ignored."""
 
@@ -624,12 +679,33 @@ class WhatsAppMessenger:
         if not 1 <= count <= 50:
             raise MessagingError("Read 1 to 50 messages.")
         name = self._open(contact, allow_self=True)
-        rows = self.app.messages()[-count:]
+        rows = self._gather(count)[-count:]
         return {
             "chat": name,
             "private": True,
             "messages": [{"from": who, "time": when, "text": text} for who, when, text in rows],
         }
+
+    def _gather(self, count: int, max_scrolls: int = 12) -> list[Message]:
+        """Visible messages, scrolling up for older ones when more are wanted, then back down."""
+
+        rows = list(self.app.messages())
+        scroll = getattr(self.app, "scroll_messages", None)
+        if scroll is None or len(rows) >= count:
+            return rows
+        try:
+            for _ in range(max_scrolls):
+                scroll(True)
+                self.wait()
+                merged = merge_pages(list(self.app.messages()), rows)
+                if len(merged) == len(rows):
+                    break  # the start of the chat
+                rows = merged
+                if len(rows) >= count:
+                    break
+        finally:
+            scroll(False)  # leave the chat at its latest message, as it was
+        return rows
 
     def unread(self, limit: int = 15) -> dict[str, Any]:
         """Names of chats with unread messages and how many; never their text."""

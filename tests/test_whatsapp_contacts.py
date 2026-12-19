@@ -411,3 +411,59 @@ def test_unread_questions_route_to_the_unread_tool() -> None:
     skill = KeywordRouter().route(goal)
     assert UNREAD_TOOL in skill.tools
     assert any(UNREAD_TOOL in r.tools for r in requirements(goal, skill))
+
+
+class ScrollingWhatsApp(FakeWhatsApp):
+    """Shows ``page`` messages at a time; scrolling up reveals older ones, with overlap."""
+
+    def __init__(self, history: list[tuple[str, str, str]], page: int = 4) -> None:
+        super().__init__()
+        self.history, self.page, self.offset, self.scrolls = history, page, 0, []
+
+    def messages(self) -> list[tuple[str, str, str]]:
+        end = len(self.history) - self.offset
+        return self.history[max(0, end - self.page):end]
+
+    def scroll_messages(self, up: bool) -> None:
+        self.scrolls.append("up" if up else "down")
+        if up:
+            self.offset = min(len(self.history) - self.page, self.offset + self.page - 1)
+        else:
+            self.offset = 0
+
+
+def _history(n: int) -> list[tuple[str, str, str]]:
+    return [("Mom" if i % 2 else "You", f"{i}:00", f"message {i}") for i in range(n)]
+
+
+def test_reading_more_than_the_screen_shows_scrolls_up_and_back() -> None:
+    app = ScrollingWhatsApp(_history(12))
+    app.open_chat = "Mom"
+    service = WhatsAppMessenger(app, wait=lambda: None)
+    data = service.read("Mom", count=9)
+    assert [m["text"] for m in data["messages"]] == [f"message {i}" for i in range(3, 12)]
+    assert app.scrolls[-1] == "down" and app.offset == 0
+
+
+def test_scrolling_stops_at_the_start_of_the_chat() -> None:
+    app = ScrollingWhatsApp(_history(6))
+    service = WhatsAppMessenger(app, wait=lambda: None)
+    data = service.read("Mom", count=20)
+    assert [m["text"] for m in data["messages"]] == [f"message {i}" for i in range(6)]
+    assert app.scrolls.count("up") <= 3
+
+
+def test_no_scrolling_when_the_screen_already_has_enough() -> None:
+    app = ScrollingWhatsApp(_history(12))
+    service = WhatsAppMessenger(app, wait=lambda: None)
+    assert len(service.read("Mom", count=3)["messages"]) == 3
+    assert app.scrolls == []
+
+
+def test_repeated_identical_messages_are_kept_when_pages_overlap() -> None:
+    from navya.tools.messaging import merge_pages
+
+    older = [("Mom", "1:00", "ok"), ("Mom", "1:00", "ok"), ("You", "1:01", "fine")]
+    newer = [("Mom", "1:00", "ok"), ("You", "1:01", "fine"), ("Mom", "1:02", "bye")]
+    assert merge_pages(older, newer) == [*older, ("Mom", "1:02", "bye")]
+    assert merge_pages([("A", "1", "x")], [("B", "2", "y")]) == [("A", "1", "x"), ("B", "2", "y")]

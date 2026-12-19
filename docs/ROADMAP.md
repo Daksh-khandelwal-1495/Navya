@@ -175,9 +175,9 @@ what it may never look at.
 3. ✅ **Your private apps:** a list in Settings of extra apps (`app.exe`) or window-title words
    that Navya must never read, capture or control, on top of the built-in password managers and
    banking pages. It replaces editing `NAVYA_PRIVATE_APPS` by hand (which still works).
-4. **Clipboard helper:** "Summarise what I copied", "Fix the grammar in my clipboard". The
+4. ✅ **Clipboard helper:** "Summarise what I copied", "Fix the grammar in my clipboard". The
    clipboard is read only when you ask, and sharing it with a cloud model needs your OK.
-5. **Your week with Navya:** "What did you do for me this week?" sums up tasks, files changed,
-   messages sent and time saved, from the history kept on this PC.
+5. ✅ **Your week with Navya:** "What did you do for me this week?" sums up tasks, files changed,
+   messages sent and more, from the history kept on this PC (real steps only, no estimates).
 
-11.1 to 11.3 done 2026-12-19 (a watch on Calculator and a tray notification checked live). Next: 11.4 and 11.5.
+Phase 11 done 2026-12-19: a watch on Calculator, a tray notification, a clipboard round trip and a recap of real history checked live.

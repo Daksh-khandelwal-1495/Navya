@@ -36,6 +36,7 @@ from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
 from navya.prefs import Preferences
 from navya.privacy import capture_private_safe, set_user_private
+from navya.recap import register_recap_tool
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schedule import ScheduleStore, register_schedule_tools
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
@@ -48,6 +49,7 @@ from navya.tools.claude_app import (
     claude_app_enabled,
     register_claude_app_tool,
 )
+from navya.tools.clipboard import ClipboardService, register_clipboard_tools
 from navya.tools.desktop import (
     DesktopAccessError,
     DesktopService,
@@ -162,6 +164,9 @@ def build_controller(
     register_workspace_tools(registry, files)
     register_folder_opener(registry, files)
     register_watch_tools(registry, shared_watcher(), desktop, files)
+    register_clipboard_tools(registry, ClipboardService())
+    register_recap_tool(registry, TaskHistory(settings.data_dir / "history.db",
+                                              settings.history_retention_days))
     register_screenshot_tool(
         registry, ScreenshotService(settings.data_dir / "screenshots", capture_image=capture_private_safe)
     )

@@ -474,11 +474,38 @@ class Agent:
 
         shared: dict[str, bool] = {}
 
+        def ask_to_share(key: str, operation: str, target: dict[str, Any],
+                         consequence: str) -> bool:
+            if key not in shared:
+                request = ApprovalRequest(
+                    task_id=task_id, tool_name="cloud.share_private",
+                    target=json.dumps(target), operation=operation, consequence=consequence,
+                    expires_at=time.time() + 120, nonce=secrets.token_hex(16),
+                )
+                approver = self.controller.approver
+                with token.takeover_suspended():
+                    shared[key] = bool(approver is not None and approver(request))
+                self.controller.audit.log(AuditEvent(
+                    task_id=task_id, tool_name="cloud.share_private", arguments=target,
+                    decision="approved" if shared[key] else "denied",
+                    outcome="shared" if shared[key] else "withheld",
+                    message=f"Private data ({key}) and the cloud model.",
+                ))
+            return shared[key]
+
         def may_share(call: ToolCall, item: ToolResult) -> bool:
             """Private data (other people's messages) reaches a remote model only with consent."""
 
             if not getattr(self.model, "remote", True):
                 return True  # a local model: nothing leaves this PC
+            if item.data.get("source") == "clipboard":
+                return ask_to_share(
+                    "clipboard", "Share your clipboard with the cloud model?",
+                    {"clipboard": f"{item.data.get('characters', 0)} characters",
+                     "sent to": "the cloud model"},
+                    f"Sends the {item.data.get('characters', 0)} characters you copied to the "
+                    "cloud AI model so it can answer. Deny to keep them on this PC. "
+                    "(risk: privacy)")
             chat = str(item.data.get("chat", ""))
             unread = item.data.get("unread")
             count = len(unread if unread is not None else item.data.get("messages", []))
@@ -522,7 +549,8 @@ class Agent:
                 )
                 seen = describe_data(item.data) if item.success else item.message
                 if item.success and item.data.get("private") and not may_share(call, item):
-                    source = ("your chat list" if "unread" in item.data
+                    source = ("your clipboard" if item.data.get("source") == "clipboard"
+                              else "your chat list" if "unread" in item.data
                               else f"the chat with {item.data.get('chat', '')}")
                     seen = (f"read {source}, but it was not shared "
                             "with the cloud model because the user declined; say you cannot "

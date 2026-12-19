@@ -43,6 +43,9 @@ class TaskHistory:
                 "CREATE TABLE IF NOT EXISTS tasks (task_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,"
                 " goal TEXT NOT NULL, state TEXT NOT NULL, tools TEXT NOT NULL, error TEXT)"
             )
+            columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+            if "done_tools" not in columns:  # tables made before Phase 11
+                db.execute("ALTER TABLE tasks ADD COLUMN done_tools TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path)
@@ -53,7 +56,8 @@ class TaskHistory:
         stamp = (when or self._clock()).isoformat()
         with self._connect() as db:
             db.execute(
-                "INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO tasks (task_id, created_at, goal, state, tools, error,"
+                " done_tools) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     str(plan.task_id),
                     stamp,
@@ -61,6 +65,9 @@ class TaskHistory:
                     result.state.value,
                     json.dumps([step.name for step in plan.steps]),
                     scrub(result.error) if result.error else None,
+                    # what really happened: succeeded and not just previewed in dry run
+                    json.dumps([r.tool_name for r in result.results
+                                if r.success and not r.skipped]),
                 ),
             )
         self.prune()
@@ -75,6 +82,18 @@ class TaskHistory:
                 (max(limit, 1),),
             ).fetchall()
         return [HistoryRow(r[0], r[1], r[2], r[3], json.loads(r[4]), r[5]) for r in rows]
+
+    def since(self, start: datetime) -> list[tuple[HistoryRow, list[str] | None]]:
+        """Tasks from ``start`` on, oldest first, each with the tools that really ran
+        (None for rows recorded before that was kept)."""
+
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT task_id, created_at, goal, state, tools, error, done_tools FROM tasks"
+                " WHERE created_at >= ? ORDER BY created_at, rowid", (start.isoformat(),),
+            ).fetchall()
+        return [(HistoryRow(r[0], r[1], r[2], r[3], json.loads(r[4]), r[5]),
+                 json.loads(r[6]) if r[6] is not None else None) for r in rows]
 
     def prune(self) -> int:
         """Delete tasks older than the retention window; returns rows removed."""

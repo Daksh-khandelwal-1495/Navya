@@ -83,6 +83,28 @@ _WATCH_TEXT = re.compile(
 _WATCH_WINDOW = re.compile(
     _TELL_WHEN + r"(?:the\s+|a\s+window\s+called\s+|a\s+)?(?P<target>.+?)(?:\s+window)?\s+"
     r"(?P<verb>closes|is\s+closed|opens|appears|is\s+open)" + _FOR, re.IGNORECASE)
+_RECAP = re.compile(
+    r"^\s*(?:what\s+(?:did|have)\s+you\s+(?:do|done)(?:\s+for\s+me)?\s+(?P<span>today|this\s+"
+    r"week|this\s+month|lately)|(?P<span2>weekly|daily|monthly)\s+recap|my\s+(?P<span3>week|day|"
+    r"month)\s+with\s+navya)\s*[?.!]*\s*$", re.IGNORECASE)
+
+
+def recap_days(goal: str) -> int | None:
+    """'What did you do for me this week?' -> 7; None when it isn't a recap request."""
+
+    match = _RECAP.match(goal)
+    if not match:
+        return None
+    span = (match.group("span") or match.group("span2") or match.group("span3")).casefold()
+    if "day" in span or "today" in span:
+        return 1
+    return 30 if "month" in span else 7
+
+
+_READ_CLIPBOARD = re.compile(
+    r"^\s*(?:(?:what(?:'s|\s+is)\s+(?:on|in)\s+my\s+clipboard)|(?:read|show)\s+(?:me\s+)?my\s+"
+    r"clipboard|show\s+me\s+what\s+i\s+(?:just\s+)?copied|what\s+did\s+i\s+(?:just\s+)?copy)"
+    r"\s*[?.!]*\s*$", re.IGNORECASE)
 _STOP_WATCHING = re.compile(
     r"^\s*(?:stop\s+watching|cancel\s+(?:all\s+)?(?:the\s+)?watch(?:es)?)\b.*$", re.IGNORECASE)
 
@@ -212,6 +234,13 @@ class RulePlanner:
                 steps=[_step("apps.ask_claude", {"prompt": asked}, "Claude's reply is read back.")],
             )
 
+        if (days := recap_days(text)) is not None:
+            return TaskPlan(goal=text, summary="Sum up what Navya did for you (from this PC's "
+                            "history).", steps=[_step("history.recap", {"days": days},
+                                                      "A recap is shown.")])
+        if _READ_CLIPBOARD.match(text):
+            return TaskPlan(goal=text, summary="Read the text you copied (stays on this PC).",
+                            steps=[_step("clipboard.read", {}, "The clipboard text is shown.")])
         if _STOP_WATCHING.match(text):
             return TaskPlan(goal=text, summary="Stop all watches.",
                             steps=[_step("watch.cancel", {}, "Watches stop.")])

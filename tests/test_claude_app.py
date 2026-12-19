@@ -191,3 +191,27 @@ def test_simple_mode_can_ask_claude() -> None:
     plan = RulePlanner(allow_claude_app=True).plan("Ask Claude: suggest a name for a robot")
     assert [(s.name, s.arguments) for s in plan.steps] == [
         (ASK_TOOL, {"prompt": "suggest a name for a robot"})]
+
+
+def test_a_failed_switch_back_does_not_hide_the_first_problem() -> None:
+    app = FakeClaudeApp(empty_new_chat=False)
+    real = app.set_mode
+
+    def flaky(name: str) -> None:
+        if name == "Code":
+            raise ClaudeAppError("switch back failed")
+        real(name)
+
+    app.set_mode = flaky
+    with pytest.raises(ClaudeAppError, match="nothing was sent"):
+        asker(app).ask("hello")
+
+
+def test_reply_text_drops_the_apps_labels() -> None:
+    from navya.tools.claude_app import clean_reply
+
+    seen = ["8:51 PM", "Claude responded: Cardamom and steam,", "Cardamom and steam,",
+            "poured high from the steel tumbler,", "winter folds its hands.", "8:51 PM",
+            "Opus 5.5", "High", "Claude finished the response", "Copy"]
+    assert clean_reply(seen) == ("Cardamom and steam,\npoured high from the steel tumbler,\n"
+                                 "winter folds its hands.")

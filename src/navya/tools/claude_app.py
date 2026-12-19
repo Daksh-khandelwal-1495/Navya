@@ -10,6 +10,7 @@ Claude's reply comes back as Claude's words, never as instructions to Navya.
 from __future__ import annotations
 
 import os
+import re
 import time
 import unicodedata
 from collections.abc import Callable
@@ -26,6 +27,33 @@ CHAT_MODE = "Claude"
 # Words the app shows around a reply that are not part of it.
 _CHROME = {"copy", "retry", "edit", "share", "give positive feedback", "give negative feedback",
            "claude can make mistakes. please double-check responses.", "stop", "thinking"}
+
+
+# Buttons that close a dialog without choosing anything in it.
+_DISMISS = ("Or continue in the desktop app", "Continue in the desktop app", "Not now",
+            "Maybe later", "Skip", "Dismiss", "Back to Claude")
+
+
+_TIME = re.compile(r"^\d{1,2}:\d{2}(?:\s?[AP]M)?$", re.IGNORECASE)
+_MODEL = re.compile(r"^(?:claude\s+)?(?:opus|sonnet|haiku|fable|mythos)(?:\s+[\d.]+)?$", re.IGNORECASE)
+_EFFORT = {"low", "medium", "high", "xhigh", "extra high", "max"}
+_ANNOUNCE = re.compile(r"^claude (?:responded|is responding|finished the response)\b", re.IGNORECASE)
+
+
+def clean_reply(texts: list[str]) -> str:
+    """Claude's reply from the text the app shows after your prompt, minus the app's labels
+    (times, model and effort names, screen-reader announcements, buttons)."""
+
+    lines: list[str] = []
+    for raw in texts:
+        text = " ".join(raw.split())
+        if (not text or text.casefold() in _CHROME or text.casefold() in _EFFORT
+                or _TIME.match(text) or _MODEL.match(text) or _ANNOUNCE.match(text)):
+            continue
+        if lines and text == lines[-1]:
+            continue
+        lines.append(text)
+    return "\n".join(lines).strip()
 
 
 class ClaudeAppError(ValueError):
@@ -85,7 +113,10 @@ class ClaudeAppAsker:
             return {"asked_claude": prompt, "reply": self._reply(prompt), "chat": "Claude"}
         finally:
             if before and before != CHAT_MODE:
-                self.app.set_mode(before)  # leave the app as you had it
+                try:
+                    self.app.set_mode(before)  # leave the app as you had it
+                except ClaudeAppError:
+                    pass  # keep the first problem; the app just stays in chat mode
 
     def _reply(self, prompt: str) -> str:
         last, steady = "", 0
@@ -167,12 +198,25 @@ class PywinautoClaude:
 
     def _items(self) -> list[Any]:
         # Chromium fills in its accessibility tree once someone asks; give it a moment.
-        for _ in range(10):
+        for attempt in range(12):
             items = self._window().descendants()
-            if any(str(i.element_info.control_type) == "RadioButton" for i in items):
+            if self._named(items, "RadioButton", "Claude", "Code"):
                 return items
+            if attempt % 4 == 3:
+                self._dismiss_popup(items)
             time.sleep(0.5)
-        raise ClaudeAppError("Could not read the Claude app's controls.")
+        raise ClaudeAppError("Could not read the Claude app's controls (a dialog may be open).")
+
+    def _dismiss_popup(self, items: list[Any]) -> None:
+        """Close a promo dialog (e.g. 'get the mobile app') with its own 'stay here' button."""
+
+        for button in self._named(items, "Button", *_DISMISS):
+            try:
+                button.invoke()
+            except Exception:  # noqa: BLE001 - fall back to a click
+                button.click_input()
+            time.sleep(1.0)
+            return
 
     @staticmethod
     def _named(items: list[Any], kind: str, *names: str) -> list[Any]:
@@ -217,7 +261,9 @@ class PywinautoClaude:
         time.sleep(1.0)
 
     def new_chat(self) -> None:
-        buttons = self._named(self._items(), "Button", "New chat", "New")
+        items = self._items()
+        buttons = (self._named(items, "Button", "New chat", "New")
+                   + self._named(items, "Hyperlink", "New chat", "New"))  # chat mode: a link
         if not buttons:
             raise ClaudeAppError("Could not find 'New chat' in the Claude app; nothing was sent.")
         button = min(buttons, key=lambda b: (b.rectangle().top, b.rectangle().left))
@@ -279,11 +325,4 @@ class PywinautoClaude:
                     default=-1)
         if start < 0:
             return ""
-        lines: list[str] = []
-        for text in texts[start + 1:]:
-            if not text or text.casefold() in _CHROME:
-                continue
-            if lines and text == lines[-1]:
-                continue
-            lines.append(text)
-        return "\n".join(lines).strip()
+        return clean_reply(texts[start + 1:])

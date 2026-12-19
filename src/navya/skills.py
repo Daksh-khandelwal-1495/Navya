@@ -105,6 +105,16 @@ SKILLS: dict[str, Skill] = {
         "numbered list that matches the numbers on screen. Never click or type for the user here. If you cannot find a control, say "
         "what you see instead.",
     ),
+    "watch": Skill(
+        "watch",
+        ("watch.start", "watch.list", "watch.cancel", "desktop.list_windows",
+         "workspace.list_files"),
+        "Tell me when: call watch.start once with kind window_text (target = window name, text = "
+        "what it should show), window_closed, window_opens, or file_appears (a workspace path), "
+        "and duration if the user gave one ('for 2 hours'). It returns at once; tell the user what "
+        "you are watching for and that Navya will tell them. 'Stop watching' is watch.cancel. "
+        "Never wait or poll yourself.",
+    ),
     "claude": Skill(
         "claude",
         ("apps.ask_claude",),
@@ -190,6 +200,10 @@ _GUIDE = re.compile(
     r"|\bexplain\s+(?:this|the)\s+(?:screen|window|app)\b|^\s*label\s+the\b",
     re.IGNORECASE,
 )
+_WATCH = re.compile(
+    r"\b(?:tell|let|notify)\s+me\s+(?:know\s+)?when\b|\bstop\s+watching\b|\bwatch\s+for\b"
+    r"|\bwhat\s+are\s+you\s+watching\b", re.IGNORECASE)
+_TELL_WHEN = re.compile(r"\b(?:tell|let|notify)\s+me\s+(?:know\s+)?when\b", re.IGNORECASE)
 _CLAUDE = re.compile(r"\bask\s+claude\b|\bclaude\s+(?:app|desktop)\b", re.IGNORECASE)
 _MEMORY = re.compile(
     r"\b(remember|forget|recall)\b|\bwhat(?:'s| is| are)? my\b|\babout me\b|\bdo you know\b",
@@ -251,6 +265,8 @@ class KeywordRouter:
             found.append((match.start(), SKILLS["claude"]))
         if match := _GUIDE.search(goal):
             found.append((match.start(), SKILLS["guide"]))
+        if match := _WATCH.search(goal):
+            found.append((match.start(), SKILLS["watch"]))
         apps = [lowered.find(app) for app in DEFAULT_APP_ALLOWLIST if app in lowered]
         if apps:
             found.append((min(apps), SKILLS["app"]))
@@ -349,6 +365,12 @@ def requirements(goal: str, skill: Skill) -> list[Requirement]:
             frozenset({"desktop.point_at"}),
             "The user wants to be shown, not have it done: point at the control with "
             "desktop.point_at before answering.",
+        ))
+    if "watch" in parts and _TELL_WHEN.search(asked):
+        needed.append(Requirement(
+            frozenset({"watch.start"}),
+            "The user wants to be told when something happens; start it with watch.start "
+            "before answering.",
         ))
     if "claude" in parts:
         needed.append(Requirement(

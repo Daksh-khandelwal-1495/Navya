@@ -42,6 +42,10 @@ class SettingsPanel:
         self.auto_resume = tk.BooleanVar(self.window, value=prefs.auto_resume)
         ttk.Checkbutton(body, text="When I move the mouse, carry on by yourself 3 s after I stop",
                         variable=self.auto_resume, style="Switch.TCheckbutton").pack(anchor="w")
+        self.notifications = tk.BooleanVar(self.window, value=prefs.notifications)
+        ttk.Checkbutton(body, text="Notify me (Windows notification) when a task or watch "
+                        "finishes while I'm elsewhere", variable=self.notifications,
+                        style="Switch.TCheckbutton").pack(anchor="w", pady=(6, 0))
 
         ttk.Label(body, text="NAVYA'S POINTER", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
         self.pointer_speed = tk.StringVar(self.window, value=prefs.pointer_speed)
@@ -55,6 +59,18 @@ class SettingsPanel:
         ttk.Label(body, text="SHORTCUTS", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
         ttk.Label(body, text=shortcuts, style="Muted.TLabel", wraplength=460,
                   justify="left").pack(anchor="w")
+
+        ttk.Label(body, text="YOUR PRIVATE APPS", style="Section.TLabel").pack(anchor="w",
+                                                                              pady=(16, 2))
+        ttk.Label(body, text="One per line: a program (journal.exe) or words in a window's title "
+                  "(Tax return). Navya never reads, captures or controls them, on top of password "
+                  "managers and banking pages.", style="Muted.TLabel",
+                  wraplength=460).pack(anchor="w", pady=(0, 6))
+        self.private_apps = tk.Text(body, height=3, width=56, wrap="none", bg=C["CARD"],
+                                    fg=C["TEXT"], insertbackground=C["TEXT"], relief="flat",
+                                    font=(FONT, 10), padx=10, pady=6, highlightthickness=0)
+        self.private_apps.insert("1.0", "\n".join(prefs.private_apps))
+        self.private_apps.pack(fill="x")
 
         ttk.Label(body, text="MEMORY", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
         self.forget_button = ttk.Button(body, text="Forget everything Navya remembers",
@@ -74,6 +90,8 @@ class SettingsPanel:
     def save(self) -> None:
         self.prefs.update(instructions=self.instructions.get("1.0", "end"),
                           auto_resume=bool(self.auto_resume.get()),
+                          notifications=bool(self.notifications.get()),
+                          private_apps=self.private_apps.get("1.0", "end").splitlines(),
                           pointer_speed=self.pointer_speed.get())
         self.apply()
         self.cancel()

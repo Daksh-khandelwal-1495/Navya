@@ -11,6 +11,7 @@ THEMES = ("dark", "light")
 POINTER_SPEEDS = {"instant": 0.0, "normal": 0.25, "slow": 0.7}  # seconds per glide
 BRAINS = ("Simple commands (no AI)", "Local AI agent", "Cloud AI agent")
 _MAX_INSTRUCTIONS = 2000
+_MAX_PRIVATE = 50
 
 
 class Preferences:
@@ -19,6 +20,8 @@ class Preferences:
         self.theme, self.instructions = "dark", ""
         self.auto_resume, self.pointer_speed = False, "normal"
         self.welcomed, self.mode = False, ""
+        self.notifications = True
+        self.private_apps: list[str] = []
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -37,6 +40,15 @@ class Preferences:
             self.pointer_speed = values["pointer_speed"]
         if isinstance(values.get("welcomed"), bool):
             self.welcomed = values["welcomed"]
+        if isinstance(values.get("private_apps"), list):
+            kept: list[str] = []
+            for item in values["private_apps"][:_MAX_PRIVATE]:
+                word = " ".join(str(item).split())[:120]
+                if word and word.casefold() not in {k.casefold() for k in kept}:
+                    kept.append(word)
+            self.private_apps = kept
+        if isinstance(values.get("notifications"), bool):
+            self.notifications = values["notifications"]
         if values.get("mode") in BRAINS:
             self.mode = values["mode"]
 
@@ -48,6 +60,7 @@ class Preferences:
                 "theme": self.theme, "instructions": self.instructions,
                 "auto_resume": self.auto_resume, "pointer_speed": self.pointer_speed,
                 "welcomed": self.welcomed, "mode": self.mode,
+                "notifications": self.notifications, "private_apps": self.private_apps,
             }, indent=2), encoding="utf-8")
         except OSError:
             pass  # a read-only data folder only loses the preference

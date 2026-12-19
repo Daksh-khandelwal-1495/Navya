@@ -171,6 +171,7 @@ class NavyaApp:
         spotlight: bool | None = None,
         brain_check: Callable[[str], tuple[bool, str]] | None = None,
         ask_text: Callable[[str, str, str], str | None] | None = None,
+        notifier: Callable[[str, str], Any] | None = None,
     ) -> None:
         self.speaker = speaker
         self.root = root
@@ -228,6 +229,10 @@ class NavyaApp:
         self.welcome: Any = None
         self._brain_check = brain_check
         self.ask_text = ask_text or self._ask_text_dialog
+        self._notifier = notifier
+        from navya.watch import shared_watcher
+
+        shared_watcher().notify = lambda title, text: self._events.put(("watched", (title, text)))
         self.settings_panel: SettingsPanel | None = None
         self.turn_buttons: dict[str, Callable[[], None]] = {}
         self.theme = "dark"
@@ -301,6 +306,9 @@ class NavyaApp:
             self.root.quit()  # main() closes everything once the loop ends
 
     def close(self) -> None:
+        from navya.watch import shared_watcher
+
+        shared_watcher().cancel_all()  # watches tell you through this window; they end with it
         tray = getattr(self, "tray", None)
         if tray is not None:
             tray.stop()
@@ -862,6 +870,9 @@ class NavyaApp:
         self.session.instructions = self.prefs.instructions
         self.session.auto_resume = 3.0 if self.prefs.auto_resume else None
         set_pointer_speed(POINTER_SPEEDS[self.prefs.pointer_speed])
+        from navya.privacy import set_user_private
+
+        set_user_private(self.prefs.private_apps)
 
     def open_settings(self) -> None:
         if self.settings_panel is not None:
@@ -1023,9 +1034,40 @@ class NavyaApp:
             self.chat.navya(summary, buttons=buttons)
             if self.quickbar.visible:
                 self.quickbar.answer(summary)
+        if self.in_background() and not self.quickbar.visible:
+            said = self.session.last_answer or self._summary(state)
+            self.notify("Task finished" if state == "completed" else "Task stopped",
+                        said.split("\n")[0][:200])
         elif buttons:
             self.chat.navya("Here's the receipt: what I did and what left your PC.",
                             buttons=buttons)
+
+    # ----- notifications ---------------------------------------------------
+    def in_background(self) -> bool:
+        """True when none of Navya's windows has the keyboard focus."""
+
+        try:
+            return self.root.focus_displayof() is None
+        except (KeyError, tk.TclError):  # a focused widget was destroyed meanwhile
+            return True
+
+    def notify(self, title: str, text: str) -> None:
+        """A Windows notification (from the tray icon), unless you turned them off."""
+
+        if not self.prefs.notifications:
+            return
+        heading = f"Navya: {title[:1].lower()}{title[1:]}"
+        if self._notifier is not None:
+            self._notifier(heading, text)
+        elif (tray := getattr(self, "tray", None)) is not None:
+            tray.notify(heading, text)
+
+    def _watched(self, title: str, text: str) -> None:
+        mark = "👀" if title == "Happened" else "⏹"
+        self.chat.navya(f"{mark}  {title}: {text}")
+        self.notify(title, text)
+        if self.speak_replies.get():
+            self.speaker(f"{title}. {text}")
 
     def undo_task(self, journal: Any, entry_id: str) -> None:
         """Put back what one task changed, after showing you exactly what that means."""
@@ -1403,6 +1445,8 @@ class NavyaApp:
                         self.speaker(self.session.last_answer or f"Finished: {value.replace('_', ' ')}.")
                 elif kind == "notice":
                     self._show_notice(*value)
+                elif kind == "watched":
+                    self._watched(*value)
                 elif kind == "summon":
                     self.summon()
                 elif kind == "quickbar":

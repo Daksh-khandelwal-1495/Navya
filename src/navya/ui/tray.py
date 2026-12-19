@@ -23,12 +23,21 @@ MENU: list[tuple[str | None, str | None]] = [
 ]
 _FIRST_ID = 1000
 _CLASS = "NavyaTrayWindow"
+_BALLOON_CLICK = 0x0405  # NIN_BALLOONUSERCLICK: someone clicked the notification
+
+
+def _win32gui() -> Any:
+    import win32gui  # type: ignore[import-untyped]
+
+    return win32gui
 
 
 class TrayIcon:
     def __init__(self, on_action: Callable[[str], None], icon: Path, tip: str = "Navya") -> None:
         self.on_action, self.icon, self.tip = on_action, icon, tip
         self.hwnd = 0
+        self._icon_handle: Any = 0
+        self._tray_message = 0
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
         self._ok = False
@@ -46,6 +55,22 @@ class TrayIcon:
         self._thread.start()
         self._ready.wait(5)
         return self._ok
+
+    def notify(self, title: str, text: str) -> bool:
+        """A Windows notification from the tray icon; clicking it opens Navya."""
+
+        if not self.hwnd:
+            return False
+        gui = _win32gui()
+        flags = gui.NIF_ICON | gui.NIF_MESSAGE | gui.NIF_TIP | gui.NIF_INFO
+        try:
+            gui.Shell_NotifyIcon(gui.NIM_MODIFY, (
+                self.hwnd, 0, flags, self._tray_message, self._icon_handle, self.tip,
+                text[:250], 10_000, title[:60], 0x01,  # NIIF_INFO
+            ))
+        except Exception:  # noqa: BLE001 - notifications are a nicety
+            return False
+        return True
 
     def stop(self) -> None:
         if self.hwnd:
@@ -87,6 +112,7 @@ class TrayIcon:
                                             win32con.LR_LOADFROMFILE | win32con.LR_DEFAULTSIZE)
             except win32gui.error:
                 handle = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
+            self._icon_handle, self._tray_message = handle, tray_message
             flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
             win32gui.Shell_NotifyIcon(win32gui.NIM_ADD,
                                       (self.hwnd, 0, flags, tray_message, handle, self.tip))
@@ -101,7 +127,7 @@ class TrayIcon:
     def _on_tray(self, hwnd: int, _msg: int, _wparam: int, lparam: int) -> bool:
         import win32con
 
-        if lparam == win32con.WM_LBUTTONUP:
+        if lparam in (win32con.WM_LBUTTONUP, _BALLOON_CLICK):
             self.on_action("open")
         elif lparam == win32con.WM_RBUTTONUP:
             self._show_menu(hwnd)

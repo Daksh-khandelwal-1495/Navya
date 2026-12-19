@@ -1,8 +1,9 @@
 """Privacy zones: windows that are blacked out before any screen reading.
 
-Password managers, banking pages, private browsing and anything listed in
-NAVYA_PRIVATE_APPS (program names like app.exe, or words in window titles) are
-covered in black before local OCR, saved screenshots or cloud vision see the screen.
+Password managers, banking pages, private browsing, anything listed in
+NAVYA_PRIVATE_APPS, and the private apps you list in Settings (program names like
+app.exe, or words in window titles) are covered in black before local OCR, saved
+screenshots or cloud vision see the screen, and are never read or controlled.
 """
 
 from __future__ import annotations
@@ -32,8 +33,28 @@ class PrivateWindow:
     rect: tuple[int, int, int, int]  # left, top, right, bottom in screen pixels
 
 
+_USER_PRIVATE: list[str] = []  # from Settings (data/ui.json), set at start-up
+
+
+def set_user_private(items: list[str]) -> None:
+    """The private apps you listed in Settings: app.exe names or window-title words."""
+
+    global _USER_PRIVATE
+    cleaned: list[str] = []
+    for item in items:
+        word = " ".join(str(item).split()).casefold()
+        if word and word not in cleaned:
+            cleaned.append(word)
+    _USER_PRIVATE = cleaned
+
+
+def user_private() -> list[str]:
+    return list(_USER_PRIVATE)
+
+
 def _extra() -> tuple[set[str], list[str]]:
     items = [i.strip().casefold() for i in os.environ.get("NAVYA_PRIVATE_APPS", "").split(",") if i.strip()]
+    items += _USER_PRIVATE
     return {i for i in items if i.endswith(".exe")}, [i for i in items if not i.endswith(".exe")]
 
 

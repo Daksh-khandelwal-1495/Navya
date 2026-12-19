@@ -157,3 +157,27 @@ easily offer, and into making the first hour with Navya easy.
    again or turn it into a daily routine.
 
 Phase 10 done 2026-12-19: Undo and Explain this screen checked live, the welcome checked on screen in both themes, the mic and right-click menu covered by tests.
+
+
+## 6. Phase 11: Navya keeps an eye out for you
+
+Phases 9 and 10 made Navya good at doing things while you watch. Phase 11 is about the times
+you look away: it watches for you, tells you when something happens, and gives you more say over
+what it may never look at.
+
+1. ✅ **Tell me when…:** "Tell me when Calculator shows 42", "Let me know when Notepad closes",
+   "Tell me when report.txt appears in my workspace". Navya checks quietly every few seconds
+   (read-only, at most 5 watches, each gives up after 30 minutes unless you say "for 2 hours")
+   and tells you when it happens. "Stop watching" cancels them. Private windows can't be watched.
+2. ✅ **Desktop notifications:** when a task, watch or routine finishes while Navya's window is in
+   the background, a Windows notification comes from the tray icon; clicking it opens Navya.
+   It can be turned off in Settings. (Reminders and routines keep their own pop-up.)
+3. ✅ **Your private apps:** a list in Settings of extra apps (`app.exe`) or window-title words
+   that Navya must never read, capture or control, on top of the built-in password managers and
+   banking pages. It replaces editing `NAVYA_PRIVATE_APPS` by hand (which still works).
+4. **Clipboard helper:** "Summarise what I copied", "Fix the grammar in my clipboard". The
+   clipboard is read only when you ask, and sharing it with a cloud model needs your OK.
+5. **Your week with Navya:** "What did you do for me this week?" sums up tasks, files changed,
+   messages sent and time saved, from the history kept on this PC.
+
+11.1 to 11.3 done 2026-12-19 (a watch on Calculator and a tray notification checked live). Next: 11.4 and 11.5.

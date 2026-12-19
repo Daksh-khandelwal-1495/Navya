@@ -72,6 +72,38 @@ _SHOW_ME = re.compile(
 )
 
 
+_TELL_WHEN = r"^\s*(?:(?:tell|let)\s+me\s+(?:know\s+)?|notify\s+me\s+)when\s+"
+_FOR = r"(?:\s+(?P<duration>for\s+\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m)))?\s*[.!?]*\s*$"
+_WATCH_FILE = re.compile(
+    _TELL_WHEN + r"(?P<target>[\w./\\ -]+?\.\w{1,5})\s+(?:appears|shows\s+up|is\s+created|exists)"
+    r"(?:\s+in\s+(?:my|the)\s+workspace)?" + _FOR, re.IGNORECASE)
+_WATCH_TEXT = re.compile(
+    _TELL_WHEN + r"(?:the\s+)?(?P<target>.+?)(?:\s+window)?\s+(?:shows|says|displays)\s+"
+    r"(?P<text>.+?)" + _FOR, re.IGNORECASE)
+_WATCH_WINDOW = re.compile(
+    _TELL_WHEN + r"(?:the\s+|a\s+window\s+called\s+|a\s+)?(?P<target>.+?)(?:\s+window)?\s+"
+    r"(?P<verb>closes|is\s+closed|opens|appears|is\s+open)" + _FOR, re.IGNORECASE)
+_STOP_WATCHING = re.compile(
+    r"^\s*(?:stop\s+watching|cancel\s+(?:all\s+)?(?:the\s+)?watch(?:es)?)\b.*$", re.IGNORECASE)
+
+
+def watch_request(goal: str) -> dict[str, str] | None:
+    """'Tell me when Calculator shows 42' -> watch.start arguments."""
+
+    if match := _WATCH_FILE.match(goal):
+        return {"kind": "file_appears", "target": match.group("target").strip(), "text": "",
+                "duration": match.group("duration") or ""}
+    if match := _WATCH_TEXT.match(goal):
+        return {"kind": "window_text", "target": match.group("target").strip(),
+                "text": match.group("text").strip().strip("\"'“”"),
+                "duration": match.group("duration") or ""}
+    if match := _WATCH_WINDOW.match(goal):
+        kind = "window_closed" if "clos" in match.group("verb").casefold() else "window_opens"
+        return {"kind": kind, "target": match.group("target").strip(), "text": "",
+                "duration": match.group("duration") or ""}
+    return None
+
+
 _LABEL_WINDOW = re.compile(
     r"^\s*(?:label|explain|number)\s+(?:the\s+|all\s+the\s+)?(?:buttons|controls)\s+in\s+"
     r"(?:the\s+)?(?P<window>.+?)(?:\s+(?:window|app))?\s*[?.!]*\s*$",
@@ -178,6 +210,15 @@ class RulePlanner:
                 goal=text,
                 summary="Ask Claude in the Claude app (needs your approval).",
                 steps=[_step("apps.ask_claude", {"prompt": asked}, "Claude's reply is read back.")],
+            )
+
+        if _STOP_WATCHING.match(text):
+            return TaskPlan(goal=text, summary="Stop all watches.",
+                            steps=[_step("watch.cancel", {}, "Watches stop.")])
+        if watch := watch_request(text):
+            return TaskPlan(
+                goal=text, summary="Watch quietly and tell you when it happens (read-only).",
+                steps=[_step("watch.start", watch, "Navya is watching.")],
             )
 
         if window := label_window(text):

@@ -984,3 +984,92 @@ def test_history_menu_offers_the_actions(root, tmp_path: Path) -> None:
               for i in range(ui.history_menu.index("end") + 1)
               if ui.history_menu.type(i) == "command"]
     assert labels == ["Run again", "Edit, then run", "Make it a routine…"]
+
+
+def test_watch_results_show_in_chat_and_as_a_notification(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+    from navya.watch import shared_watcher
+
+    told: list[tuple[str, str]] = []
+    ui = NavyaApp(root, base_dir=tmp_path, notifier=lambda t, m: told.append((t, m)))
+    shared_watcher().notify("Happened", "Calculator shows “42”")
+    pump(root, lambda: bool(told))
+    assert told == [("Navya: happened", "Calculator shows “42”")]
+    assert "Calculator shows “42”" in ui.chat.entries[-1][1]
+    ui.close()
+
+
+def test_finished_task_notifies_only_when_navya_is_in_the_background(root, tmp_path: Path,
+                                                                      monkeypatch) -> None:
+    from navya.ui.app import NavyaApp
+
+    told: list[tuple[str, str]] = []
+    ui = NavyaApp(root, base_dir=tmp_path, notifier=lambda t, m: told.append((t, m)))
+    monkeypatch.setattr(ui, "in_background", lambda: False)
+    ui.goal.insert("1.0", "What time is it?")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert told == []
+    monkeypatch.setattr(ui, "in_background", lambda: True)
+    ui.goal.insert("1.0", "What time is it?")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished") and bool(told))
+    assert told[0][0] == "Navya: task finished"
+
+
+def test_notifications_can_be_turned_off(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    told: list[tuple[str, str]] = []
+    ui = NavyaApp(root, base_dir=tmp_path, notifier=lambda t, m: told.append((t, m)))
+    ui.prefs.update(notifications=False)
+    ui.notify("Task finished", "x")
+    assert told == []
+    ui.open_settings()
+    assert ui.settings_panel is not None
+    ui.settings_panel.notifications.set(True)
+    ui.settings_panel.save()
+    assert ui.prefs.notifications is True
+    ui.notify("Task finished", "x")
+    assert told == [("Navya: task finished", "x")]
+
+
+def test_tray_notify_builds_a_balloon(monkeypatch) -> None:
+    from navya.ui import tray as tray_module
+
+    calls: list = []
+
+    class FakeGui:
+        NIF_INFO, NIM_MODIFY = 0x10, 1
+        NIF_ICON, NIF_MESSAGE, NIF_TIP = 2, 1, 4
+
+        @staticmethod
+        def Shell_NotifyIcon(action, data):
+            calls.append((action, data))
+
+    icon = tray_module.TrayIcon(lambda _a: None, Path("x.ico"))
+    icon.hwnd, icon._icon_handle = 77, 5
+    monkeypatch.setattr(tray_module, "_win32gui", lambda: FakeGui)
+    assert icon.notify("Navya: happened", "Calculator shows 42") is True
+    action, data = calls[0]
+    assert action == FakeGui.NIM_MODIFY and data[0] == 77
+    assert "Calculator shows 42" in data and "Navya: happened" in data
+
+
+def test_settings_private_apps_list_takes_effect(root, tmp_path: Path, monkeypatch) -> None:
+    from navya import privacy
+    from navya.tools.desktop import WindowInfo
+    from navya.ui.app import NavyaApp
+
+    monkeypatch.delenv("NAVYA_PRIVATE_APPS", raising=False)
+    ui = NavyaApp(root, base_dir=tmp_path)
+    try:
+        ui.open_settings()
+        panel = ui.settings_panel
+        assert panel is not None
+        panel.private_apps.insert("1.0", "journal.exe\nTax return\n")
+        panel.save()
+        assert ui.prefs.private_apps == ["journal.exe", "Tax return"]
+        assert privacy.is_private(WindowInfo(1, "Tax return 2026 - Excel", "excel.exe"))
+    finally:
+        privacy.set_user_private([])

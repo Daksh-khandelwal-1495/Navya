@@ -34,7 +34,8 @@ from navya.planners.openai_compat import (
 )
 from navya.planners.rules import RulePlanner
 from navya.policy import PolicyEngine
-from navya.privacy import capture_private_safe
+from navya.prefs import Preferences
+from navya.privacy import capture_private_safe, set_user_private
 from navya.registry import ToolDefinition, ToolRegistry
 from navya.schedule import ScheduleStore, register_schedule_tools
 from navya.schemas import RiskLevel, TaskPlan, TaskResult, ToolCall
@@ -87,6 +88,7 @@ from navya.tools.workspace import (
 )
 from navya.undo import UndoJournal
 from navya.voice import VoiceError, listen_once
+from navya.watch import register_watch_tools, shared_watcher
 
 app = typer.Typer(
     help="Navya: local intelligence, thoughtful action.", no_args_is_help=True
@@ -136,6 +138,7 @@ def build_controller(
     settings = Settings.default(base_dir)
     if live:
         settings = dataclasses.replace(settings, dry_run=False)
+    set_user_private(Preferences(settings.data_dir / "ui.json").private_apps)
     registry = ToolRegistry()
     registry.register(
         ToolDefinition(
@@ -158,6 +161,7 @@ def build_controller(
     files.journal = undo_journal
     register_workspace_tools(registry, files)
     register_folder_opener(registry, files)
+    register_watch_tools(registry, shared_watcher(), desktop, files)
     register_screenshot_tool(
         registry, ScreenshotService(settings.data_dir / "screenshots", capture_image=capture_private_safe)
     )

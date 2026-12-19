@@ -94,9 +94,10 @@ class UiSession:
         )
         if self.spotlight is not None:
             controller.step_hooks.append(self.spotlight.step)
-            desktop = getattr(controller, "desktop", None)
-            if desktop is not None:
-                desktop.on_target = self.spotlight.target
+            for driver in (getattr(controller, "desktop", None),
+                           getattr(controller, "whatsapp", None)):
+                if driver is not None:
+                    driver.on_target = self.spotlight.target
         return controller
 
     def run(self, goal: str, mode: str, live: bool) -> str:

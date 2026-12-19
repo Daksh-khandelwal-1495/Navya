@@ -155,17 +155,16 @@ def build_controller(
     register_memory_tools(registry, memory_store)
     register_schedule_tools(registry, ScheduleStore(settings.data_dir / "schedule.json"))
     allowed_external: frozenset[str] = frozenset()
+    whatsapp = PywinautoWhatsApp()  # one app driver for every WhatsApp tool (and Spotlight)
     if self_messaging_enabled():
         register_messaging_tool(
             registry,
-            WhatsAppSelfMessenger(
-                PywinautoWhatsApp(), os.environ.get("NAVYA_WHATSAPP_SELF_NAME", "")
-            ),
+            WhatsAppSelfMessenger(whatsapp, os.environ.get("NAVYA_WHATSAPP_SELF_NAME", "")),
         )
         allowed_external = frozenset({SELF_MESSAGE_TOOL})
     if contact_messaging_enabled() or chat_reading_enabled():
         register_whatsapp_tools(
-            registry, WhatsAppMessenger(PywinautoWhatsApp()), files,
+            registry, WhatsAppMessenger(whatsapp), files,
             send=contact_messaging_enabled(), read=chat_reading_enabled(),
         )
         if contact_messaging_enabled():
@@ -198,6 +197,7 @@ def build_controller(
     controller.task_end_hooks.append(desktop.clear_grants)
     controller.memory = memory_store  # type: ignore[attr-defined]  # matched facts for "my ..."
     controller.desktop = desktop  # type: ignore[attr-defined]  # Spotlight hooks onto it
+    controller.whatsapp = whatsapp  # type: ignore[attr-defined]
     return controller
 
 

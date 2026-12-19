@@ -152,6 +152,17 @@ class PywinautoWhatsApp:
 
     def __init__(self, aumid: str = WHATSAPP_AUMID) -> None:
         self.aumid = aumid
+        # Spotlight: called with a screen rectangle just before Navya acts there.
+        self.on_target: Callable[[tuple[int, int, int, int] | None], None] | None = None
+
+    def _show(self, item: Any) -> None:
+        if self.on_target is None:
+            return
+        try:
+            rect = item.rectangle()
+            self.on_target((rect.left, rect.top, rect.right, rect.bottom))
+        except Exception:  # noqa: BLE001 - display only
+            return
 
     def _handle(self) -> int | None:
         from navya.tools.desktop import PywinautoBackend
@@ -253,6 +264,7 @@ class PywinautoWhatsApp:
             # A draft (yours, or stray text) would be sent along; leave it and stop.
             raise MessagingError("The message box already has text in it; nothing was sent. "
                                  "Clear it in WhatsApp and try again.")
+        self._show(box)
         # WhatsApp's web view ignores per-control typing; keystrokes after a click arrive.
         keyboard.send_keys(escape_keys(text), with_spaces=True)
         time.sleep(0.6)
@@ -322,6 +334,7 @@ class PywinautoWhatsApp:
         item = getattr(self, "_found", {}).get(match)
         if item is None:
             raise MessagingError(f"Could not find {match.name} in WhatsApp's results.")
+        self._show(item)
         item.click_input()
 
     def messages(self) -> list[tuple[str, str, str]]:
@@ -395,6 +408,7 @@ class PywinautoWhatsApp:
                 files = [name for kind, name, _ in items
                          if kind == "Button" and name.startswith("Open document, ")]
                 if len(preview) == 1 and files == [f"Open document, {path.name}, item 1 of 1"]:
+                    self._show(preview[0])
                     preview[0].click_input()
                     return
                 if len(files) > 1 or (files and path.name not in files[0]):

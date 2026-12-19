@@ -4,6 +4,15 @@ A Windows-first, local-first desktop agent inspired by modern computer-use assis
 
 **This is an independent implementation.** It does not use OpenAI's private Skydive code, models, protocols, or branding. It reproduces a subset of the user-facing interaction pattern with public libraries and explicitly scoped permissions.
 
+## Watch it work. Keep the receipt.
+
+- **Spotlight:** before each step Navya says what it is about to do in a caption ("Typing “3” into Hours"). When it acts on a control, the screen dims except that control, which gets a glowing ring, and Navya pauses a beat so you can follow. Blue means it acts on this PC, **amber means something leaves your PC** (a WhatsApp message, a screenshot to cloud vision), violet means it is reading other people's words. Clicks pass straight through, and Navya's own screen reading never sees the overlay. Switch it off with the **Spotlight** switch or `NAVYA_SPOTLIGHT=0`; slow it down for filming with `NAVYA_SPOTLIGHT_BEAT=1.2`.
+- **Task Receipt:** after every task in the window, a shareable card lists each step, what you approved, **exactly what left your PC** and what stayed local, sealed with the verified audit-log fingerprint. Receipts are saved in `data/receipts/`.
+
+![A Task Receipt](docs/img/task-receipt.png)
+
+Making a video about Navya? See [docs/LAUNCH-VIDEO.md](docs/LAUNCH-VIDEO.md) for the shot list and filming settings.
+
 ## Product principles
 
 1. User remains in control: visible activity, pause/stop, and approval before consequential actions.
@@ -23,7 +32,7 @@ A Windows-first, local-first desktop agent inspired by modern computer-use assis
 - Human approval for destructive, external, financial, or identity-sensitive actions.
 - Action log, task state, emergency stop.
 
-The original MVP left out voice; basic push-to-talk input has since been added. Continuous streaming video, visual overlays, arbitrary application coverage, and unattended long-running autonomy are explicitly out of MVP scope.
+The original MVP left out voice; basic push-to-talk input has since been added. Continuous streaming video, arbitrary application coverage, and unattended long-running autonomy are explicitly out of MVP scope.
 
 ## Quick start
 

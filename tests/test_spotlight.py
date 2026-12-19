@@ -188,3 +188,19 @@ def test_several_targets_in_one_step_get_a_quick_beat() -> None:
     for _ in range(3):
         light.target((0, 0, 50, 50))
     assert slept == [0.8, 0.2, 0.2]
+
+
+def test_window_tasks_hook_the_spotlight_onto_desktop_and_whatsapp(tmp_path) -> None:
+    from navya.ui.session import UiSession
+
+    class Light:
+        def step(self, *_a) -> None: ...
+        def target(self, _rect) -> None: ...
+        def finish(self) -> None: ...
+
+    light = Light()
+    controller = UiSession(lambda *_a: None, lambda _r: True, base_dir=tmp_path,
+                           spotlight=light)._controller(live=True)
+    assert controller.desktop.on_target == light.target
+    assert controller.whatsapp.on_target == light.target
+    assert light.step in controller.step_hooks

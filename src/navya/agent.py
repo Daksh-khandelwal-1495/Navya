@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
+import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from navya.approvals import ApprovalRequest
 from navya.controller import CancellationToken, TaskController
 from navya.observe import describe_data
 from navya.planner import PlanningError
@@ -17,6 +20,7 @@ from navya.planners.model import ToolInfo
 from navya.planners.rules import is_prohibited
 from navya.registry import UnknownToolError
 from navya.schemas import (
+    AuditEvent,
     RiskLevel,
     TaskPlan,
     TaskResult,
@@ -435,8 +439,10 @@ class Agent:
             )
             return AgentOutcome(plan, state, list(results), answer, error)
 
-        allow_self = "messaging.whatsapp_to_self" in self.controller.registry.names()
-        if is_prohibited(goal, allow_self_message=allow_self):
+        names = set(self.controller.registry.names())
+        allow_self = "messaging.whatsapp_to_self" in names
+        if is_prohibited(goal, allow_self_message=allow_self,
+                         allow_messages="messaging.whatsapp_send" in names):
             # Decided here, not by the model, so it can never claim to have done it.
             refusal = ToolCall(
                 name="policy.blocked_action",
@@ -456,6 +462,41 @@ class Agent:
         needed = requirements(goal, skill)
         reminders = 0
 
+        shared: dict[str, bool] = {}
+
+        def may_share(call: ToolCall, item: ToolResult) -> bool:
+            """Private data (other people's messages) reaches a remote model only with consent."""
+
+            if not getattr(self.model, "remote", True):
+                return True  # a local model: nothing leaves this PC
+            chat = str(item.data.get("chat", ""))
+            count = len(item.data.get("messages", []))
+            key = f"{call.name}:{chat}"
+            if key not in shared:
+                request = ApprovalRequest(
+                    task_id=task_id,
+                    tool_name="cloud.share_private",
+                    target=json.dumps({"chat": chat, "messages": count,
+                                       "sent to": "the cloud model"}),
+                    operation="Share this WhatsApp chat with the cloud model?",
+                    consequence=f"Sends the text of {count} messages from your chat with {chat} "
+                    "to the cloud AI model so it can answer. Deny to keep them on this PC. "
+                    "(risk: privacy)",
+                    expires_at=time.time() + 120,
+                    nonce=secrets.token_hex(16),
+                )
+                approver = self.controller.approver
+                with token.takeover_suspended():
+                    shared[key] = bool(approver is not None and approver(request))
+                self.controller.audit.log(AuditEvent(
+                    task_id=task_id, tool_name="cloud.share_private",
+                    arguments={"chat": chat, "messages": count},
+                    decision="approved" if shared[key] else "denied",
+                    outcome="shared" if shared[key] else "withheld",
+                    message="Private chat text and the cloud model.",
+                ))
+            return shared[key]
+
         def execute(steps: list[ToolCall], by: str) -> TaskResult:
             result = self.controller.run(
                 TaskPlan(task_id=task_id, goal=goal, summary=f"Agent {by}", steps=steps), token
@@ -467,15 +508,18 @@ class Agent:
                 status = "skipped (dry run, did not happen)" if item.skipped else (
                     "ok" if item.success else "failed"
                 )
+                seen = describe_data(item.data) if item.success else item.message
+                if item.success and item.data.get("private") and not may_share(call, item):
+                    seen = (f"read the chat with {item.data.get('chat', '')}, but it was not shared "
+                            "with the cloud model because the user declined; say you cannot "
+                            "answer from it without their OK")
                 entry = {
                     "step": len(calls),
                     "by": by,
                     "tool": call.name,
                     "arguments": call.arguments,
                     "status": status,
-                    "result": (
-                        describe_data(item.data) if item.success else item.message
-                    )[:_MAX_OBSERVATION_CHARS],
+                    "result": seen[:_MAX_OBSERVATION_CHARS],
                 }
                 if item.success and "controls" in item.data:
                     hint = window_hint(goal, list(item.data["controls"]))

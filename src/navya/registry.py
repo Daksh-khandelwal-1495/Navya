@@ -30,6 +30,9 @@ class ToolDefinition:
     timeout_seconds: float | None = None
     verifier: ToolVerifier | None = None
     goal_bound_fields: tuple[str, ...] = ()
+    # Fields that must be stated as content in the goal (quoted, after a colon, "saying ..."),
+    # not merely appear in it: "reply with whatever she needs" states no message.
+    content_fields: tuple[str, ...] = ()
 
     @property
     def side_effecting(self) -> bool:

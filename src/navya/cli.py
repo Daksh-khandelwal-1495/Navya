@@ -46,10 +46,16 @@ from navya.tools.desktop import (
     register_desktop_tools,
 )
 from navya.tools.messaging import (
+    FILE_TOOL,
     SELF_MESSAGE_TOOL,
+    SEND_TOOL,
     PywinautoWhatsApp,
+    WhatsAppMessenger,
     WhatsAppSelfMessenger,
+    chat_reading_enabled,
+    contact_messaging_enabled,
     register_messaging_tool,
+    register_whatsapp_tools,
     self_messaging_enabled,
 )
 from navya.tools.ocr import register_ocr_tool
@@ -157,6 +163,13 @@ def build_controller(
             ),
         )
         allowed_external = frozenset({SELF_MESSAGE_TOOL})
+    if contact_messaging_enabled() or chat_reading_enabled():
+        register_whatsapp_tools(
+            registry, WhatsAppMessenger(PywinautoWhatsApp()), files,
+            send=contact_messaging_enabled(), read=chat_reading_enabled(),
+        )
+        if contact_messaging_enabled():
+            allowed_external = allowed_external | {SEND_TOOL, FILE_TOOL}
     if os.environ.get("NAVYA_CLOUD_SHARE_SCREENSHOTS") == "1":
         try:
             vision = OpenAICompatibleModel.nvidia_from_env()

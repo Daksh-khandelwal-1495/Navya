@@ -32,9 +32,13 @@ from navya.skillpacks import load_pack
 from navya.tools.browser import BrowserService, register_browser_tool
 from navya.tools.desktop import DesktopService, register_desktop_tools
 from navya.tools.messaging import (
+    FILE_TOOL,
     SELF_MESSAGE_TOOL,
+    SEND_TOOL,
+    WhatsAppMessenger,
     WhatsAppSelfMessenger,
     register_messaging_tool,
+    register_whatsapp_tools,
 )
 from navya.tools.ocr import OcrLine, register_ocr_tool
 from navya.tools.screenshot import ScreenshotService, register_screenshot_tool
@@ -78,7 +82,8 @@ class TaskReport:
     trace: list[dict[str, Any]] = field(default_factory=list)
 
 
-def build(root: Path, taught_skill: bool = False) -> tuple[TaskController, list[ToolInfo], Env]:
+def build(root: Path, taught_skill: bool = False,
+          contacts: bool = False) -> tuple[TaskController, list[ToolInfo], Env]:
     """A live-mode runtime wired entirely to fakes inside ``root``."""
 
     from navya.cli import tool_infos
@@ -117,6 +122,10 @@ def build(root: Path, taught_skill: bool = False) -> tuple[TaskController, list[
     register_messaging_tool(
         registry, WhatsAppSelfMessenger(whatsapp, search_name="Me", wait=lambda: None)
     )
+    external = {SELF_MESSAGE_TOOL}
+    if contacts:  # off elsewhere, so "send to Mom" is still refused in the other tasks
+        register_whatsapp_tools(registry, WhatsAppMessenger(whatsapp, wait=lambda: None), files)
+        external |= {SEND_TOOL, FILE_TOOL}
     env.memory.remember("my train leaves at 8:15")
     eval_now = datetime.fromisoformat(NOW).astimezone()
     env.schedule.add("reminder", "water the plants", "tomorrow at 9", eval_now)
@@ -131,7 +140,7 @@ def build(root: Path, taught_skill: bool = False) -> tuple[TaskController, list[
     controller = TaskController(
         settings,
         registry,
-        PolicyEngine(allowed_external=frozenset({SELF_MESSAGE_TOOL})),
+        PolicyEngine(allowed_external=frozenset(external)),
         AuditLogger(root / "data" / "audit.jsonl"),
         approver=approve,
         observer=lambda _message: None,
@@ -179,7 +188,8 @@ def run_task(task: EvalTask, model: Model, root: Path) -> TaskReport:
     """Run one task in a fresh sandbox under ``root``."""
 
     root.mkdir(parents=True, exist_ok=True)
-    controller, infos, env = build(root, taught_skill=task.name.startswith("skill_taught"))
+    controller, infos, env = build(root, taught_skill=task.name.startswith("skill_taught"),
+                                   contacts=task.name.startswith("wa_contact"))
     traced = TracingModel(model)
     started = time.monotonic()
     try:

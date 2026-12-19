@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from navya.approvals import ApprovalManager, ApprovalRequest
 from navya.audit import AuditLogger
 from navya.config import Settings
+from navya.planners.rules import stated_content
 from navya.policy import PolicyEngine
 from navya.registry import ToolDefinition, ToolRegistry, UnknownToolError
 from navya.schemas import (
@@ -287,10 +288,16 @@ class TaskController:
 
             unbound = self._unbound(definition, arguments, call, plan)
             if unbound is not None:
+                reason = (
+                    f"The request does not say what to send ('{unbound}' must be quoted, after "
+                    "a colon, or after 'saying'); ask the user for the exact text."
+                    if unbound in definition.content_fields
+                    else f"Argument '{unbound}' must appear in the user's goal."
+                )
                 return stop(
                     call,
                     TaskState.FAILED,
-                    f"Argument '{unbound}' must appear in the user's goal.",
+                    reason,
                     "rejected",
                     "blocked",
                     definition.risk,
@@ -394,7 +401,10 @@ class TaskController:
                 field
                 for field in definition.goal_bound_fields
                 if field not in call.fixed_fields
-                and not named_in_goal(str(getattr(arguments, field, "")), plan.goal)
+                and not named_in_goal(
+                    str(getattr(arguments, field, "")),
+                    stated_content(plan.goal) if field in definition.content_fields else plan.goal,
+                )
             ),
             None,
         )

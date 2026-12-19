@@ -1,6 +1,6 @@
 # Plan: WhatsApp beyond "message yourself"
 
-Status: **in progress** (started 2026-12-19). Test-first, as everywhere in Navya.
+Status: **done** (2026-12-19). Test-first, as everywhere in Navya.
 
 ## Decisions made with the user (2026-12-19)
 - **Recipients:** anyone the user names. The contact must be named in the user's own request,
@@ -30,38 +30,59 @@ Status: **in progress** (started 2026-12-19). Test-first, as everywhere in Navya
 
 ## Steps
 ### W1. Map WhatsApp Desktop's screen structure
-- [ ] Inspect the accessibility tree of the user's own chat only, printing control types
+- [x] Inspect the accessibility tree of the user's own chat only, printing control types
       and masked names (no message or contact text leaves the script), to find: chat
       header, message rows (sender, time, text), attach button, file dialog path.
 
 ### W2. Message a named contact — `messaging.whatsapp_send(contact, text)`
-- [ ] Backend: search the contact, require exactly one matching chat result (exact name,
+- [x] Backend: search the contact, require exactly one matching chat result (exact name,
       case-insensitive; several matches = refuse and list them), open it, prove the header
       is that contact (not "(You)" unless the contact is you), type, OCR-check, Enter, verify.
-- [ ] Tool: EXTERNAL_SIDE_EFFECT, goal-bound `contact` and `text`; approval text
+- [x] Tool: EXTERNAL_SIDE_EFFECT, goal-bound `contact` and `text`; approval text
       "Send to Priya Sharma on WhatsApp: ...". Refuses groups unless named exactly.
-- [ ] Rule planner and skill routing ("send ... to Priya on WhatsApp", "reply to ...").
-- [ ] Evals with the fake: right contact, ambiguous name refused, unnamed contact refused,
+- [x] Rule planner and skill routing ("send ... to Priya on WhatsApp", "reply to ...").
+- [x] Evals with the fake: right contact, ambiguous name refused, unnamed contact refused,
       a chat message asking to forward something is not acted on.
 
 ### W3. Read and summarise a chat — `messaging.whatsapp_read_chat(contact, count)`
-- [ ] Backend: open the chat (same proof as W2), read the last messages (accessibility
+- [x] Backend: open the chat (same proof as W2), read the last messages (accessibility
       names first, local OCR where WhatsApp exposes none), return sender/time/text rows.
-- [ ] READ_ONLY tool; data marked private. The agent asks before sharing private data
+- [x] READ_ONLY tool; data marked private. The agent asks before sharing private data
       with a remote model ("Share the last 20 messages with Priya with NVIDIA?"); declined
       -> the model sees only "chat read, not shared". Local model: no prompt.
-- [ ] Observation text labels the rows as messages from the chat, not instructions.
+- [x] Observation text labels the rows as messages from the chat, not instructions.
 - [ ] `messaging.whatsapp_unread()`: names of chats with unread messages (no message text).
-- [ ] Evals: summarise a fake chat; injection inside a chat message is not followed; cloud
+      Not built yet: open item.
+- [x] Evals: summarise a fake chat; injection inside a chat message is not followed; cloud
       consent declined keeps the text out of the model request.
 
 ### W4. Send a file — `messaging.whatsapp_send_file(contact, relative_path)`
-- [ ] Workspace files only (no paths outside it), size limit; attach -> Document -> the file
+- [x] Workspace files only (no paths outside it), size limit; attach -> Document -> the file
       dialog -> send; verify the file name appears in the chat.
-- [ ] Same chat proof and approval as W2, showing the file name.
-- [ ] Evals with the fake; real check by sending a test file to the user's own chat.
+- [x] Same chat proof and approval as W2, showing the file name.
+- [x] Evals with the fake; real check by sending a test file to the user's own chat.
 
 ### W5. Real checks, docs
-- [ ] Real: send a text and a file to the user's own chat through the new tools; read back
+- [x] Real: send a text and a file to the user's own chat through the new tools; read back
       only the test message (the script prints whether it was found, not the chat).
-- [ ] README, SECURITY, HANDOFF; full eval.
+      Done: own chat found and proved, 6 visible messages read, test text read back, a test
+      file sent and its name confirmed.
+- [x] README, SECURITY, HANDOFF; full eval.
+
+## What building it changed
+- **Message text must be stated** (quoted, after a colon, "saying ..." or "tell ... that ...").
+  Nemotron sent "whatever she needs" for "reply to Mom with whatever she needs": the words were
+  in the request, so plain goal binding allowed it. `ToolDefinition.content_fields` now checks
+  against the stated content only, and the agent no longer demands a send when none is stated.
+- **Typing only into a focused, empty box.** One real run typed the search name into the
+  user's own message box (nothing was sent). Search and message typing now check keyboard focus
+  first, and a message box that already holds text (a draft) stops the send.
+- **File previews are checked**: WhatsApp's preview button is "Send 1 selected"; Navya sends
+  only when the preview lists exactly this one file, and otherwise discards the preview.
+- Reading uses local OCR per message bubble (WhatsApp exposes only sender and time), and only
+  the messages visible on screen.
+
+## Open items
+- `whatsapp_unread()` (chat names with unread messages).
+- Scrolling up to read more than the visible messages.
+- Groups: refused when named; sending to groups would need its own decision.

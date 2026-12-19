@@ -103,6 +103,8 @@ def _httpx_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> d
 class OllamaPlanner:
     """Plans through a local Ollama-compatible endpoint; loopback only."""
 
+    remote = False  # prompts never leave this PC
+
     def __init__(
         self,
         model: str,
@@ -161,6 +163,8 @@ class OllamaPlanner:
 
 class CloudPlanner:
     """Opt-in cloud planner (Anthropic Messages API). Sends only goal + tool list."""
+
+    remote = True
 
     notice = (
         "CLOUD PLANNER: your task text and the tool list will be sent to a remote model. "

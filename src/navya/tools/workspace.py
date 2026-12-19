@@ -106,6 +106,16 @@ class WorkspaceService:
             raise WorkspaceAccessError("File exceeds the configured maximum size.")
         return path
 
+    def attachment(self, relative_path: str, max_bytes: int = 64 * 1024 * 1024) -> Path:
+        """An existing workspace file of any type, to send as an attachment."""
+
+        path = self._resolve(relative_path)
+        if not path.is_file() or path.is_symlink():
+            raise WorkspaceAccessError(f"No such workspace file: {relative_path}")
+        if path.stat().st_size > max_bytes:
+            raise WorkspaceAccessError("File is too large to send.")
+        return path
+
     def _new_target(self, source: Path, destination: str) -> Path:
         target = self._resolve(destination)
         if target.is_dir():

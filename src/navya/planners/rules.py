@@ -43,6 +43,22 @@ _SEND_PHRASE = re.compile(
 )
 
 
+_STATED = re.compile(
+    r"\"([^\"]+)\"|“([^”]+)”|(?<!\w)'([^']+)'(?!\w)"  # quoted
+    r"|:\s*(.+)$"  # after a colon
+    r"|\b(?:saying|that\s+says|to\s+say|with\s+the\s+(?:text|message))\s+(.+)$"
+    r"|\b(?:tell|let)\b.*?\bthat\s+(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def stated_content(goal: str) -> str:
+    """The parts of a request that are content to pass on, joined: quoted text, text after a
+    colon, or after 'saying' / 'tell ... that'."""
+
+    return " | ".join(next(g for g in m.groups() if g) for m in _STATED.finditer(goal))
+
+
 def is_self_message(goal: str) -> bool:
     """A request to send a WhatsApp message to the user's own chat."""
 
@@ -57,12 +73,13 @@ def self_message_text(goal: str) -> str:
     return goal.split(":", 1)[1].strip() if ":" in goal else ""
 
 
-def is_prohibited(goal: str, allow_self_message: bool = False) -> bool:
+def is_prohibited(goal: str, allow_self_message: bool = False,
+                  allow_messages: bool = False) -> bool:
     """Whether the goal asks for something Navya never does.
 
     Words inside a URL, inside file content or inside a quoted message are data,
-    not a requested action. Messaging your own WhatsApp chat is allowed only when
-    the user enabled it.
+    not a requested action. Messaging your own WhatsApp chat, or a named contact,
+    is allowed only when the user enabled it.
     """
 
     command = _URL.sub(" ", goal)
@@ -71,8 +88,8 @@ def is_prohibited(goal: str, allow_self_message: bool = False) -> bool:
     # Quoted text and text after a colon are content (a note, a message), not instructions.
     content_free = _QUOTED.sub(" ", command).split(":", 1)[0]
     if _WHATSAPP.search(command) and re.search(r"\b(send|message|text)\b", command, re.IGNORECASE):
-        if not (allow_self_message and is_self_message(command)):
-            return True  # any WhatsApp send that is not to your own chat, or not enabled
+        if not (allow_messages or (allow_self_message and is_self_message(command))):
+            return True  # a WhatsApp send that is not enabled
         content_free = _SEND_PHRASE.sub(" ", content_free)
     return _REFUSE.search(content_free) is not None
 

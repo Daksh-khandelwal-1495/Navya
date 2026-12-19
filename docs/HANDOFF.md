@@ -51,7 +51,7 @@ cd "C:\Users\Daksh\Documents\ChatGPT\Skydive Project"
 | Safety core | `controller.py` (state machine, approvals incl. batching, goal binding, retries, takeover suspension, `end_task` hooks), `policy.py` (risk classes; external only for named tools), `approvals.py`, `audit.py` (hash-chained, scrubbed), `registry.py`, `schemas.py` |
 | Agent harness | `agent.py` (turn loop, memory, argument constraints, harness observations, done-gate, recipes, window hints), `skills.py` (router + built-in skills + requirements), `observe.py` (result text for models and people) |
 | Models | `planners/model.py` (Ollama, Anthropic), `planners/openai_compat.py` (NVIDIA Nemotron incl. vision), `planners/tiered.py` (strong/fast + hedging), `planners/rules.py` (no-AI planner, prohibited-request filter) |
-| Tools | `tools/workspace.py` (files, folders, copy, move, search, open in Explorer), `tools/browser.py` (read page, follow same-site link), `tools/desktop.py` (allowlist, any-app read/grant/click-text, keypad, click sequence), `tools/messaging.py` (WhatsApp own chat only), `tools/ocr.py` (layout OCR), `tools/vision.py` (opt-in cloud vision), `tools/screenshot.py`, `tools/window.py`, `tools/system.py` |
+| Tools | `tools/workspace.py` (files, folders, copy, move, search, open in Explorer), `tools/browser.py` (read page, follow same-site link), `tools/desktop.py` (allowlist, any-app read/grant/click-text, keypad, click sequence), `tools/messaging.py` (WhatsApp: own chat; contacts, chat reading and files behind their own opt-ins), `tools/ocr.py` (layout OCR), `tools/vision.py` (opt-in cloud vision), `tools/screenshot.py`, `tools/window.py`, `tools/system.py` |
 | Privacy and control | `privacy.py` (privacy zones), `xray.py` (live Privacy X-Ray "What Navya sees" viewer & 1280px proof cards), `takeover.py` (mouse/Esc takeover) |
 | Voice | `voice.py` (Whisper default, Windows fallback), `microphone.py` (only mic code; bounded), `speech.py` (TTS with stoppable handle), `conversation.py` (talk loop, barge-in, voice approvals), `hotkey.py` (Ctrl+Alt+N) |
 | Skills | `skillpacks.py` (declarative skills, trust pinning), `skill_learn.py` (draft from a window), skills live in `skills/` |
@@ -120,8 +120,13 @@ possible, update docs, commit and push.
 ## 6. Decisions already made (do not reopen without the user)
 
 - Skills are declarative (no code); code plug-ins need a trust/signing model first.
-- External actions (WhatsApp own chat, cloud vision) are allowed only by name and need
+- External actions (WhatsApp sends, cloud vision) are allowed only by name and need
   exact-content approval each time; never batched.
+- WhatsApp (2026-12-19, decided with the user): messages to anyone named exactly in the
+  request; message text must be stated (quoted, after a colon, "saying"); chat text goes to a
+  cloud model only after a consent prompt each time; development sends go only to the user's
+  own chat (others are tested on the fake). Generic click/type control of WhatsApp stays
+  blocked, and teach-by-showing keeps ignoring chat apps.
 - Everyday browsers are never controlled; Navya reads the web with its own Chromium.
 - Cloud vision is on in the user's `.env` (`NAVYA_CLOUD_SHARE_SCREENSHOTS=1`), with approval
   per screenshot and privacy zones applied.

@@ -40,6 +40,7 @@ class TieredModel:
         # route=False: always start with the strong model; the fast one only hedges slow calls.
         self.strong, self.fast, self.hedge_after, self.route = strong, fast, hedge_after, route
         self.last_model = ""
+        self.remote = bool(getattr(strong, "remote", True) or getattr(fast, "remote", True))
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="navya-model")
 
     def complete(self, system: str, user: str, schema: dict[str, Any] | None = None) -> str:

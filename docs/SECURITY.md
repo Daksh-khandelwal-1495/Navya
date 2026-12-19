@@ -28,6 +28,7 @@ Navya can observe local screen content and may operate applications. Risks inclu
 - `LOCAL_WRITE`: create a new file in the workspace.
 - `INTERACTIVE`: click/type/open app; requires live mode and visible user session.
 - `EXTERNAL_SIDE_EFFECT`: send, submit, publish, upload, purchase, message; blocked in MVP and requires explicit approval in any later version.
+  WhatsApp sends are the only ones allowed today, each by name, behind its own opt-in, with a fresh approval of the exact contact and text. Chat messages read by Navya are private data: a cloud model sees them only after a consent prompt, and goal binding keeps their content from ever becoming a send.
 - `PROHIBITED`: financial transactions, credential handling, security bypass, stealth monitoring; always blocked.
 
 ## Approval design

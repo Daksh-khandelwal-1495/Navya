@@ -21,7 +21,7 @@ Business Premium plans). From OpenAI's announcement and early reviews:
 
 | Area | Navya today | Gap to Skydive | Where Navya is already ahead |
 |---|---|---|---|
-| App control | Allowlisted apps (Notepad, Calculator, Paint) plus skills (Clock), WhatsApp own-chat, web reading | Cannot operate arbitrary apps | Exact per-action approvals, skills that pin what each app may do |
+| App control | Allowlisted apps (Notepad, Calculator, Paint) plus skills (Clock), WhatsApp (own chat, named contacts, chat reading; opt-in), web reading | Cannot operate arbitrary apps | Exact per-action approvals, skills that pin what each app may do |
 | Perception | Accessibility trees, local OCR as Markdown, opt-in cloud vision | No continuous perception; no "this/that" grounding | Screen stays on the PC by default |
 | Speed | One model turn per few steps, 3 to 15 s per turn | Much slower | Free local model and free NVIDIA tier |
 | Voice | Push-to-talk, spoken replies, Ctrl+Alt+N summon | No continuous conversation, no barge-in | Offline speech |

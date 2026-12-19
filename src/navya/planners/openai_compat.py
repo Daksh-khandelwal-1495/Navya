@@ -43,6 +43,8 @@ def _post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[st
 class OpenAICompatibleModel:
     """Chat completions over HTTPS with a bearer key; usable as planner or agent model."""
 
+    remote = True
+
     notice = (
         "CLOUD MODEL (NVIDIA): your task, the tool list and, for the agent, tool results such "
         "as file and page text are sent to NVIDIA. Screenshot images are never sent."

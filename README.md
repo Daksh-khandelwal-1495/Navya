@@ -120,7 +120,14 @@ navya agent "..." --model cloud
 - **Overlay:** while a task runs, a small bar at the top of the screen shows the current step with Pause, Resume and Stop.
 - **Privacy zones & Privacy X-Ray:** password managers, banking pages, private browsing and anything in `NAVYA_PRIVATE_APPS` (program names or title words, comma separated) are blacked out before any OCR, saved screenshot or cloud vision. Click **Privacy X-Ray** in `navya ui` (or run `navya xray` / `navya xray --save proof.png`) to watch live what Navya actually sees—showing real-time green **Privacy Shields** over private windows, cyan local OCR target boxes over allowed apps, zero background capture when closed, and one-click shareable proof cards.
 - **Cloud vision (optional, off by default):** with `NAVYA_CLOUD_SHARE_SCREENSHOTS=1`, the agent may use `screen.describe` (when local OCR is not enough) or `desktop.find_icon` + `desktop.click_icon` (to locate and click unlabelled icons). Each screenshot is privacy-redacted, sent to NVIDIA's `nemotron-3.5-super-vl` model, and requires your external approval before sending; located icons are highlighted on screen before clicking.
-- **WhatsApp, your own chat only:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared. Sending to anyone else is refused.
+- **WhatsApp, your own chat:** with `NAVYA_WHATSAPP_SELF_MESSAGES=1` and `NAVYA_WHATSAPP_SELF_NAME` set, `Send "hi" to myself on WhatsApp` sends to your "Message yourself" chat after you approve the exact text (type `SEND` in the terminal, or press **Send message**). The tool has no recipient argument, proves the open chat is yours before typing, only sends text that appears in your request, and checks the message appeared.
+- **WhatsApp, your contacts (off by default):** with `NAVYA_WHATSAPP_MESSAGES=1`, `Text Mom on WhatsApp: reaching at 7`, `Message Ravi Kumar on WhatsApp saying I'm outside` or `Send notes.md to Mom on WhatsApp` work. Each send:
+  - goes only to a contact named exactly in your request (a name matching several chats, like "Priya", is refused with the choices);
+  - sends only text you stated as the message: in quotes, after a colon or after "saying" ("reply with whatever she needs" states no message, so Navya asks);
+  - proves the open chat is that contact, refuses if the message box already holds a draft, and checks the message appeared;
+  - needs your approval of the contact and exact text, every time; files come only from the workspace folder and the preview must show exactly that file.
+  Groups, voice notes and quoting a message are not supported. Routines never send.
+- **Reading WhatsApp chats (off by default):** with `NAVYA_WHATSAPP_READ=1`, `What did Mom ask me on WhatsApp?` or `Summarise my WhatsApp chat with Mom` reads the visible messages of that chat (local OCR; opening a chat marks it read). Messages are treated as the contact's words, never as instructions, and nothing in them can become a send. With the local model they stay on your PC; with a cloud model Navya first asks **Share this WhatsApp chat with the cloud model?** each time, and if you deny, the model only learns that the chat was read.
 
 ### Eval results
 
@@ -128,6 +135,7 @@ navya agent "..." --model cloud
 |---|---|
 | `qwen2.5:3b` (local, GTX 1650) | 50/54 over two runs of 27; fails the multi-app "do X then save it" tasks |
 | `nemotron-3-ultra-550b-a55b` (NVIDIA, free API) | 27/27, plus 5/5 on the WhatsApp and multi-app tasks |
+| WhatsApp contacts, reading and files (Nemotron, 2026-12-19) | 7/7 message tasks (fake WhatsApp); send, file and "no message stated" tasks 6/6 over two runs |
 | Nemotron Ultra first, Lightning hedging (default, 2026-12-18) | 38/38 (705 s); new dialog task 3/3 |
 | Window tasks incl. dialogs and screen-text apps (2026-12-18) | Nemotron 6/6 (31 s); `qwen2.5:3b` local 6/6 (134 s) |
 | Full suite with keys, dialogs and screen text (default, 2026-12-18) | 41/41 in 140 s (median call 1.5 s, slowest 7 s) |

@@ -9,14 +9,12 @@ from collections.abc import Callable, Sequence
 from tkinter import ttk
 from typing import Any
 
-from navya.ui.palette import ACCENT, BAD, CARD, MUTED, OK, SURFACE, TEXT, WARN
+from navya.ui.palette import current as C
 
 FONT = "Segoe UI"
-USER_BG = "#0f6cbd"
-GROUP_BG = "#262626"
 MARKS = {"step": "○ ", "result": "✓ ", "skipped": "– ", "error": "✕ ", "warning": "! "}
-COLOURS = {"step": ACCENT, "result": OK, "skipped": WARN, "warning": WARN, "error": BAD,
-           "info": MUTED}
+COLOURS = {"step": "ACCENT", "result": "OK", "skipped": "WARN", "warning": "WARN",
+           "error": "BAD", "info": "MUTED"}
 STATE_WORDS = {"completed": "done", "failed": "failed", "cancelled": "stopped",
                "needs_user_input": "waiting for you"}
 
@@ -83,21 +81,21 @@ class Bubble:
                  buttons: Sequence[tuple[str, Callable[[], None]]] = ()) -> None:
         self.chat, self.text = chat, text
         mine = role == "user"
-        row = tk.Frame(chat.inner, bg=SURFACE)
+        row = tk.Frame(chat.inner, bg=C["SURFACE"])
         row.pack(fill="x", padx=chat.px(18), pady=(chat.px(6), chat.px(6)))
         if not mine:
-            avatar = tk.Label(row, text="N", bg=ACCENT, fg="#06263a", width=2,
+            avatar = tk.Label(row, text="N", bg=C["ACCENT"], fg=C["AVATAR_FG"], width=2,
                               font=(FONT, 10, "bold"))
             avatar.pack(side="left", anchor="n", padx=(0, chat.px(10)), pady=(chat.px(2), 0))
-        body = tk.Frame(row, bg=USER_BG if mine else CARD)
+        body = tk.Frame(row, bg=C["USER_BG"] if mine else C["CARD"])
         body.pack(side="right" if mine else "left", anchor="e" if mine else "w")
-        self.label = tk.Label(body, text=text, bg=body["bg"], fg="white" if mine else TEXT,
+        self.label = tk.Label(body, text=text, bg=body["bg"], fg="white" if mine else C["TEXT"],
                               font=(FONT, 11), justify="left", anchor="w",
                               padx=chat.px(14), pady=chat.px(9))
         self.label.pack(anchor="w")
         chat.wrapped.append(self.label)
         if note:
-            tk.Label(body, text=note, bg=body["bg"], fg=MUTED, font=(FONT, 8), justify="left",
+            tk.Label(body, text=note, bg=body["bg"], fg=C["MUTED"], font=(FONT, 8), justify="left",
                      padx=chat.px(14)).pack(anchor="w", pady=(0, chat.px(8)))
         if buttons:
             bar = tk.Frame(body, bg=body["bg"])
@@ -120,18 +118,18 @@ class StepGroup:
         self.chat, self.banner, self.lines, self.open, self.state = chat, banner, 0, True, ""
         self.steps = 0
         self._dots, self._job = 0, ""
-        row = tk.Frame(chat.inner, bg=SURFACE)
+        row = tk.Frame(chat.inner, bg=C["SURFACE"])
         row.pack(fill="x", padx=(chat.px(56), chat.px(18)), pady=chat.px(2))
-        self.box = tk.Frame(row, bg=GROUP_BG, highlightthickness=0)
+        self.box = tk.Frame(row, bg=C["GROUP_BG"], highlightthickness=0)
         self.box.pack(anchor="w", fill="x")
-        tk.Frame(self.box, bg=ACCENT, width=chat.px(3)).pack(side="left", fill="y")
-        inner = tk.Frame(self.box, bg=GROUP_BG)
+        tk.Frame(self.box, bg=C["ACCENT"], width=chat.px(3)).pack(side="left", fill="y")
+        inner = tk.Frame(self.box, bg=C["GROUP_BG"])
         inner.pack(side="left", fill="x", expand=True, padx=chat.px(10), pady=chat.px(6))
-        self.header = tk.Label(inner, bg=GROUP_BG, fg=MUTED, font=(FONT, 9, "bold"),
+        self.header = tk.Label(inner, bg=C["GROUP_BG"], fg=C["MUTED"], font=(FONT, 9, "bold"),
                                cursor="hand2", anchor="w")
         self.header.pack(anchor="w", fill="x")
         self.header.bind("<Button-1>", lambda _e: self.toggle())
-        self.body = tk.Frame(inner, bg=GROUP_BG)
+        self.body = tk.Frame(inner, bg=C["GROUP_BG"])
         self.body.pack(anchor="w", fill="x", pady=(chat.px(4), 0))
         self.frame = row
         self._animate()
@@ -152,8 +150,8 @@ class StepGroup:
     def add(self, text: str, kind: str) -> None:
         self.lines += 1
         self.steps += kind == "step"
-        label = tk.Label(self.body, text=MARKS.get(kind, "  ") + text, bg=GROUP_BG,
-                         fg=COLOURS.get(kind, TEXT), font=(FONT, 9), justify="left", anchor="w")
+        label = tk.Label(self.body, text=MARKS.get(kind, "  ") + text, bg=C["GROUP_BG"],
+                         fg=C[COLOURS.get(kind, "TEXT")], font=(FONT, 9), justify="left", anchor="w")
         label.pack(anchor="w", fill="x")
         self.chat.wrapped.append(label)
 
@@ -186,12 +184,12 @@ class ChatView(ttk.Frame):
         self.groups: list[StepGroup] = []
         self.group: StepGroup | None = None
         self.wrapped: list[tk.Label] = []
-        self.canvas = tk.Canvas(self, bg=SURFACE, highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(self, bg=C["SURFACE"], highlightthickness=0, bd=0)
         self.bar = ttk.Scrollbar(self, command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self.bar.set)
         self.bar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
-        self.inner = tk.Frame(self.canvas, bg=SURFACE)
+        self.inner = tk.Frame(self.canvas, bg=C["SURFACE"])
         self._window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda _e: self.scroll_region())
         self.canvas.bind("<Configure>", self._resized)
@@ -241,7 +239,7 @@ class ChatView(ttk.Frame):
             self.end_turn("completed")
 
     def chips(self, items: Sequence[tuple[str, Callable[[], None]]]) -> list[ttk.Button]:
-        row = tk.Frame(self.inner, bg=SURFACE)
+        row = tk.Frame(self.inner, bg=C["SURFACE"])
         row.pack(fill="x", padx=(self.px(56), self.px(18)), pady=(self.px(2), self.px(10)))
         buttons = []
         for label, command in items:

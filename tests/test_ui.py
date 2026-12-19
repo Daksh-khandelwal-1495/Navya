@@ -735,3 +735,40 @@ def test_new_conversation_clears_the_chat(root, tmp_path: Path) -> None:
     assert [role for role, _ in ui.chat.entries] == ["navya"]
     ui.example_buttons[0].invoke()
     assert ui.goal.get("1.0", "end").strip() == EXAMPLES[0][1]
+
+
+# ----- themes -------------------------------------------------------------
+def test_light_and_dark_palettes_pair_every_colour() -> None:
+    from navya.ui.palette import THEMES
+
+    dark, light = THEMES["dark"], THEMES["light"]
+    assert dark.keys() == light.keys()
+    # one colour per role, so switching back and forth is lossless
+    assert len(set(dark.values())) == len(dark) and len(set(light.values())) == len(light)
+
+
+def test_theme_switch_recolours_the_window_and_is_remembered(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+    from navya.ui.palette import THEMES
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.chat.user("hello")
+    assert ui.theme == "dark"
+    ui.theme_button.invoke()
+    assert ui.theme == "light"
+    assert ui.chat.canvas.cget("bg") == THEMES["light"]["SURFACE"]
+    assert ui.goal.cget("bg") == THEMES["light"]["CARD"]
+    assert ("user", "hello") in ui.chat.entries  # the conversation stays
+    ui.chat.navya("new reply")  # new messages use the light colours too
+    root.update()
+    again = NavyaApp(root, base_dir=tmp_path)
+    assert again.theme == "light"
+    again.theme_button.invoke()
+    assert again.goal.cget("bg") == THEMES["dark"]["CARD"]
+
+
+def test_greeting_follows_the_clock() -> None:
+    from navya.ui.app import greeting
+
+    assert [greeting(h) for h in (8, 14, 19, 2)] == [
+        "Good morning!", "Good afternoon!", "Good evening!", "Hi there, night owl!"]

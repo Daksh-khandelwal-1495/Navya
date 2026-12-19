@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -25,7 +26,18 @@ from navya.speech import speak
 from navya.spotlight import Spotlight, spotlight_enabled
 from navya.ui.chat import ChatView
 from navya.ui.notice import Notice
-from navya.ui.palette import ACCENT, BAD, BG, CARD, MUTED, OK, TEXT
+from navya.ui.palette import (
+    ACCENT,
+    BAD,
+    BG,
+    CARD,
+    MUTED,
+    TEXT,
+    THEMES,
+    recolour,
+    set_theme,
+)
+from navya.ui.palette import current as C
 from navya.ui.palette import dark_title_bar as _dark_title_bar
 from navya.ui.session import MODES, UiSession, default_mode
 from navya.voice import listen_once
@@ -93,22 +105,37 @@ def _finish_sv_ttk(window: tk.Tk) -> None:
     window._sv_ttk_loaded = True  # type: ignore[attr-defined]
 
 
-def apply_theme(root: tk.Misc) -> bool:
-    """Use the Windows 11 dark theme; never let a theme problem stop the window."""
+def greeting(hour: int | None = None) -> str:
+    """'Good morning!' and friends, by the clock on this PC."""
+
+    hour = time.localtime().tm_hour if hour is None else hour
+    if 5 <= hour < 12:
+        return "Good morning!"
+    if 12 <= hour < 17:
+        return "Good afternoon!"
+    if 17 <= hour < 22:
+        return "Good evening!"
+    return "Hi there, night owl!"
+
+
+def apply_theme(root: tk.Misc, mode: str = "dark") -> bool:
+    """Use the Windows 11 theme (dark or light); never let a theme problem stop the window."""
 
     import sv_ttk
 
     window = cast(tk.Tk, root.nametowidget("."))  # the theme belongs to the interpreter
     style = ttk.Style(window)
+    name = f"sun-valley-{mode}"
     for attempt in range(3):
         try:
-            if "sun-valley-dark" in style.theme_names():
-                style.theme_use("sun-valley-dark")
-            elif attempt == 0 and "sun-valley-light" not in style.theme_names():
-                sv_ttk.set_theme("dark", window)
+            if name in style.theme_names():
+                style.theme_use(name)
+            elif attempt == 0 and not {"sun-valley-light", "sun-valley-dark"} & set(
+                    style.theme_names()):
+                sv_ttk.set_theme(mode, window)
             else:
                 _finish_sv_ttk(window)
-                style.theme_use("sun-valley-dark")
+                style.theme_use(name)
             return True
         except (tk.TclError, OSError):
             time.sleep(0.2)  # a briefly locked file usually reads on the next try
@@ -183,9 +210,14 @@ class NavyaApp:
         self.speak_replies = tk.BooleanVar(root, value=False)
         self.conversation = tk.BooleanVar(root, value=False)
         self.status = tk.StringVar(root, value="Ready.")
+        self._prefs_path = settings.data_dir / "ui.json"
+        self.theme = "dark"
+        set_theme("dark")  # widgets are made dark, then switched if you chose light
         self._busy = False
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self._build()
+        if self._saved_theme() == "light":
+            self.set_ui_theme("light")
         self._refresh_history()
         self._schedule_job = self.root.after(1500, self._schedule_loop)
         threading.Thread(
@@ -496,10 +528,7 @@ class NavyaApp:
         root = self.root
         apply_theme(root)
         style = ttk.Style(root)
-        style.configure("Muted.TLabel", foreground=MUTED)
-        style.configure("Title.TLabel", font=(FONT, 20, "bold"))
-        style.configure("Section.TLabel", foreground=MUTED, font=(FONT, 9, "bold"))
-        style.configure("Treeview", rowheight=int(30 * self._scale))
+        self._style_labels()
         root.title("Navya")
         root.geometry(f"{int(1080 * self._scale)}x{int(700 * self._scale)}")
         root.minsize(int(640 * self._scale), int(480 * self._scale))
@@ -519,6 +548,8 @@ class NavyaApp:
         self.teach_button.pack(side="left", padx=(6, 0))
         self.badge = tk.Label(header, font=(FONT, 9, "bold"), padx=12, pady=4)
         self.badge.pack(side="right")
+        self.theme_button = ttk.Button(header, text="☀  Light", command=self.toggle_theme)
+        self.theme_button.pack(side="right", padx=(0, 10))
         self.xray_button = ttk.Button(header, text="Privacy X-Ray", command=self.open_xray)
         self.xray_button.pack(side="right", padx=(0, 10))
         self.ai_label = ttk.Label(header, text="Local AI: checking...", style="Muted.TLabel")
@@ -671,10 +702,50 @@ class NavyaApp:
         self._composer_changed()
         self.goal.focus_set()
 
+    # ----- theme --------------------------------------------------------
+    def _saved_theme(self) -> str:
+        try:
+            saved = json.loads(self._prefs_path.read_text(encoding="utf-8")).get("theme")
+        except (OSError, ValueError, AttributeError):
+            saved = None
+        return saved if saved in THEMES else os.environ.get("NAVYA_THEME", "dark")
+
+    def toggle_theme(self) -> None:
+        self.set_ui_theme("light" if self.theme == "dark" else "dark")
+        try:
+            self._prefs_path.parent.mkdir(parents=True, exist_ok=True)
+            self._prefs_path.write_text(json.dumps({"theme": self.theme}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def set_ui_theme(self, name: str) -> None:
+        if name == self.theme:
+            return
+        old, new = THEMES[self.theme], THEMES[name]
+        set_theme(name)
+        apply_theme(self.root, name)
+        recolour(self.root, {old[k].lower(): new[k] for k in old})
+        self._style_labels()
+        self.root.configure(bg=new["BG"])
+        self.theme = name
+        self.theme_button.configure(text="☀  Light" if name == "dark" else "☾  Dark")
+        self._show_badge()
+        try:
+            _dark_title_bar(self.root, dark=name == "dark")
+        except (OSError, AttributeError, tk.TclError):
+            pass
+
+    def _style_labels(self) -> None:
+        style = ttk.Style(self.root)
+        style.configure("Muted.TLabel", foreground=C["MUTED"])
+        style.configure("Section.TLabel", foreground=C["MUTED"], font=(FONT, 9, "bold"))
+        style.configure("Title.TLabel", font=(FONT, 20, "bold"))
+        style.configure("Treeview", rowheight=int(30 * self._scale))
+
     def _welcome(self) -> None:
         self.chat.navya(
-            "Hi, I'm Navya. Tell me what to do on your PC and I'll show you each step as I "
-            "go. Anything that changes something waits for your OK.",
+            f"{greeting()} I'm Navya. Tell me what to do on your PC and I'll show you each "
+            "step as I go. Anything that changes something waits for your OK.",
             note="Dry run is on: I only preview changes until you turn on “Allow real actions”.",
         )
         self.example_buttons = self.chat.chips(
@@ -718,7 +789,8 @@ class NavyaApp:
     def _show_badge(self) -> None:
         live = self.live.get()
         self.badge.configure(text="LIVE ACTIONS" if live else "DRY RUN",
-                             bg="#c42b1c" if live else CARD, fg="white" if live else OK)
+                             bg="#c42b1c" if live else C["BADGE_BG"],
+                             fg="white" if live else C["OK"])
 
     def _write(self, text: str, kind: str) -> None:
         if kind == "step" and text.startswith("-> "):
@@ -789,6 +861,9 @@ class NavyaApp:
         for row in self._history_store.recent(30):
             icon = STATE_ICON.get(row.state, "•")
             self.history.insert("", "end", values=(icon, row.goal))
+        if not self.history.get_children():
+            self.history.insert("", "end", iid="hint",
+                                values=("", "Your tasks will show up here"))
 
     def _refresh_memory(self) -> None:
         self.memory_list.delete(*self.memory_list.get_children())
@@ -823,7 +898,7 @@ class NavyaApp:
 
     def _reuse_history(self, _event: object) -> None:
         selected = self.history.selection()
-        if selected:
+        if selected and selected[0] != "hint":
             self._fill(str(self.history.item(selected[0], "values")[1]))
 
     def _on_enter(self, _event: object) -> str:

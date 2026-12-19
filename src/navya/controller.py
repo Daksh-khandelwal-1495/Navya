@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ValidationError
@@ -67,6 +67,9 @@ class CancellationToken:
         self.stop_file = stop_file
         self.pause_file = pause_file
         self._navya_acting = 0  # >0 while Navya acts or waits for an approval
+        self._notes: list[str] = []  # follow-ups you typed while the task runs
+        self._notes_lock = Lock()
+        self.accepts_notes = False  # True while an agent that reads them is running
         self._cancel = Event()
         self._running = Event()
         self._running.set()
@@ -84,6 +87,19 @@ class CancellationToken:
             yield
         finally:
             self._navya_acting -= 1
+
+    def add_note(self, text: str) -> None:
+        """A follow-up from you while the task runs ("use the other file")."""
+
+        text = " ".join(text.split())
+        if text:
+            with self._notes_lock:
+                self._notes.append(text[:1000])
+
+    def take_notes(self) -> list[str]:
+        with self._notes_lock:
+            notes, self._notes = self._notes, []
+        return notes
 
     def cancel(self) -> None:
         """Request cancellation of the active task (also wakes a paused task)."""

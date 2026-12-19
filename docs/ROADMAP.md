@@ -122,9 +122,9 @@ OpenAI's Skydive help page (learn.chatgpt.com) adds details the launch coverage 
    and a caption on that control without clicking it. "Walk me through ..." points at one step,
    waits until *you* click it, then points at the next, so you learn the app instead of Navya
    doing it. Read-only: works in any non-private window, needs no approval.
-2. **Steer while working:** type (or say) a follow-up while a task runs; it reaches the agent
+2. **Steer while working** — done 2026-12-19: type (or say) a follow-up while a task runs; it reaches the agent
    at its next turn as a note from you ("use the other file", "stop after this one").
-3. **Quick bar:** a slim bar at the top edge of the screen (a hotkey or the tray) to type or
+3. **Quick bar** — done 2026-12-19 (Ctrl+Alt+B): a slim bar at the top edge of the screen (a hotkey or the tray) to type or
    speak a request without opening the full window; replies appear as a bubble under it.
 4. **Auto-resume after takeover (opt-in):** when you stop moving the mouse, a 3-second
    countdown, then Navya carries on; any movement restarts it.

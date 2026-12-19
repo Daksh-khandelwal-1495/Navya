@@ -167,7 +167,9 @@ def _system_prompt(tools: list[ToolInfo], max_steps: int, playbook: str = "") ->
         "Then, once observations contain what you need, reply done=true with the answer. "
         "Never repeat a step you already ran. Earlier turns of the conversation are context for "
         "follow-ups like 'save that'; act only on the current goal. "
-        "If no tool can do what is asked, reply done=true and say you cannot.\n"
+        "If no tool can do what is asked, reply done=true and say you cannot. "
+        "An observation by \"user\" is a note the user typed while you work: it is part of "
+        "their request and wins over the original goal where they conflict.\n"
         + ("When the user names a key or shortcut (Enter, Tab, Ctrl+S), press it with "
            "desktop.press_keys; never substitute a click, and never say you pressed keys you "
            "did not press.\n" if any(t.name == "desktop.press_keys" for t in tools) else "")
@@ -416,9 +418,12 @@ class Agent:
     ) -> AgentOutcome:
         """Work on a goal until the model finishes or a limit or gate stops it."""
 
+        token = token or CancellationToken()
+        token.accepts_notes = True  # follow-ups you type while it works reach the next turn
         try:
             return self._run(goal, token, history)
         finally:
+            token.accepts_notes = False
             self.controller.end_task()
 
     def _run(
@@ -596,6 +601,15 @@ class Agent:
             answer_only = answer_only or number == self.max_turns - 1
             if token.cancelled:
                 return outcome(TaskState.CANCELLED, error="Task cancelled.")
+            for note in token.take_notes():
+                # Your note is part of the request from now on (it passes the goal check too).
+                goal = f"{goal}\nAdded by the user while you worked: {note}"
+                observations.append({
+                    "step": len(calls), "by": "user", "tool": "note while you work",
+                    "status": "new instruction", "result": note,
+                })
+                self.controller._notify(f"Got your note: {note}")
+                answer_only = False
             try:
                 remaining = self.controller.settings.max_steps - len(calls)
                 limit = max(1, min(_STEPS_PER_TURN, remaining))

@@ -54,6 +54,7 @@ class UiSession:
         self.last_receipt: Path | None = None
         self.last_receipt_data: Any = None
         self._token: CancellationToken | None = None
+        self._running = False
         self.history: list[dict[str, str]] = []
         self.last_answer = ""
 
@@ -70,6 +71,18 @@ class UiSession:
         if self._token:
             self._token.resume()
             self.emit("Resume requested.", "info")
+
+    def steer(self, text: str) -> str:
+        """A follow-up typed while a task runs: 'noted' (the agent reads it at its next turn),
+        'fixed plan' (Simple mode cannot change course) or 'idle' (nothing is running)."""
+
+        token = self._token
+        if token is None or token.cancelled or not self._running:
+            return "idle"
+        if not token.accepts_notes:
+            return "fixed plan"
+        token.add_note(text)
+        return "noted"
 
     def stop(self) -> None:
         if self._token:
@@ -122,9 +135,14 @@ class UiSession:
 
             watcher = TakeoverMonitor(self._token, notify=lambda m: self.emit(m, "warning"))
             watcher.start()
+        self._running = True
         try:
             return self._run_task(goal, kind, name, live, controller, settings, stop_file)
         finally:
+            self._running = False
+            for late in self._token.take_notes():
+                self.emit(f"I finished before reading your note “{late}”. Send it again "
+                          "as a new request.", "warning")
             if watcher is not None:
                 watcher.stop()
             if self.spotlight is not None:

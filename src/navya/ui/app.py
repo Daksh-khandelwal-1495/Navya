@@ -24,7 +24,7 @@ from navya.schedule import ScheduleStore, brief, describe
 from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
 from navya.spotlight import Spotlight, spotlight_enabled
-from navya.ui.chat import ChatView
+from navya.ui.chat import ChatView, friendly
 from navya.ui.notice import Notice
 from navya.ui.palette import (
     ACCENT,
@@ -104,6 +104,10 @@ def _finish_sv_ttk(window: tk.Tk) -> None:
     finally:
         Path(name).unlink(missing_ok=True)
     window._sv_ttk_loaded = True  # type: ignore[attr-defined]
+
+
+_IDLE_HINT = "Message Navya…   Enter to send · Shift+Enter for a new line"
+_BUSY_HINT = "Add a note while I work, e.g. “use the other file”…"
 
 
 def greeting(hour: int | None = None) -> str:
@@ -217,6 +221,10 @@ class NavyaApp:
         self._busy = False
         self._scale = max(1.0, root.winfo_fpixels("1i") / 96)
         self._build()
+        from navya.ui.quickbar import QuickBar
+
+        self.quickbar = QuickBar(root, submit=self.quick_submit, open_main=self.show_main,
+                                 scale=self._scale)
         if self._saved_theme() == "light":
             self.set_ui_theme("light")
         self._refresh_history()
@@ -235,9 +243,29 @@ class NavyaApp:
                     self.status.set(f"Ready. Press {hotkey.title()} anywhere to call Navya.")
             except ValueError as exc:
                 self.status.set(f"Shortcut not set: {exc}")
+        self._quick_hotkey = None
+        quick = os.environ.get("NAVYA_QUICKBAR_HOTKEY", "ctrl+alt+b") if hotkey else ""
+        if quick:
+            from navya.hotkey import HotkeyListener
+
+            try:
+                bar_listener = HotkeyListener(quick, lambda: self._events.put(("quickbar", None)))
+                if bar_listener.start():
+                    self._quick_hotkey = bar_listener
+                    self.status.set(f"{self.status.get()} {quick.title()} opens the quick bar.")
+                else:
+                    self.status.set(f"{self.status.get()} {quick.title()} is used by another "
+                                    "program; set NAVYA_QUICKBAR_HOTKEY for the quick bar.")
+            except ValueError as exc:
+                self.status.set(f"Quick bar shortcut not set: {exc}")
         self._poll()
 
     def close(self) -> None:
+        bar_listener = getattr(self, "_quick_hotkey", None)
+        if bar_listener is not None:
+            bar_listener.stop()
+        if getattr(self, "quickbar", None) is not None:
+            self.quickbar.destroy()
         if self._hotkey is not None:
             self._hotkey.stop()
         if self._schedule_job is not None:
@@ -512,6 +540,36 @@ class NavyaApp:
         if item.get("kind") == "routine":
             self._refresh_history()
 
+    def show_main(self) -> None:
+        """Bring the window forward without starting to listen."""
+
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self.goal.focus_set()
+
+    def toggle_quickbar(self) -> None:
+        self.quickbar.toggle()
+
+    def quick_submit(self, text: str) -> None:
+        """Enter in the quick bar: a new request, or a note for the running task."""
+
+        if self._busy:
+            outcome = self.session.steer(text)
+            if outcome == "noted":
+                self.chat.user(text)
+                self.chat.activity("Got it. I'll use that at my next step.", "info")
+                self.quickbar.activity("Got it. I'll use that at my next step.")
+            elif outcome == "fixed plan":
+                self.quickbar.answer("Simple mode follows a fixed plan, so I can't change "
+                                     "course mid-way. Stop it first, then ask again.")
+            else:
+                self.quickbar.answer("I'm busy listening; ask again in a moment.")
+            return
+        self._fill(text)
+        self.start()
+        self.quickbar.activity("Working on it…")
+
     def summon(self) -> None:
         """Bring the window forward and start listening, like a wake shortcut."""
 
@@ -666,8 +724,7 @@ class NavyaApp:
                             insertbackground=TEXT, relief="flat", wrap="word", font=(FONT, 12),
                             padx=14, pady=10, highlightthickness=0)
         self.goal.pack(side="left", fill="both", expand=True)
-        self.placeholder = tk.Label(self.composer, text="Message Navya…   Enter to send · "
-                                    "Shift+Enter for a new line", bg=CARD, fg=MUTED,
+        self.placeholder = tk.Label(self.composer, text=_IDLE_HINT, bg=CARD, fg=MUTED,
                                     font=(FONT, 11), cursor="xterm")
         self.placeholder.bind("<Button-1>", lambda _e: self.goal.focus_set())
         self.goal.bind("<Return>", self._on_enter)
@@ -802,8 +859,14 @@ class NavyaApp:
         if kind == "heading":
             self.chat.begin_turn(text.split(" - ", 1)[0])
             return
+        if self.quickbar.visible and kind not in {"heading", "answer"}:
+            line = friendly(text.strip(), kind)
+            if line:
+                self.quickbar.activity(line.split("  · ")[0])
         if kind == "answer":
             answer = text.removeprefix("Model's answer (unverified): ")
+            if self.quickbar.visible:
+                self.quickbar.answer(answer)
             self.chat.navya(answer, note="From the AI model: check it against the steps above.")
             self._turn_answer = True
             return
@@ -841,7 +904,10 @@ class NavyaApp:
             path = self.receipt_path
             buttons.append(("View receipt", lambda: self.show_receipt(path)))
         if not self._turn_answer:
-            self.chat.navya(self._summary(state), buttons=buttons)
+            summary = self._summary(state)
+            self.chat.navya(summary, buttons=buttons)
+            if self.quickbar.visible:
+                self.quickbar.answer(summary)
         elif buttons:
             self.chat.navya("Here's the receipt: what I did and what left your PC.",
                             buttons=buttons)
@@ -917,8 +983,11 @@ class NavyaApp:
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
-        for widget in (self.run_button, self.speak_button, self.live_check):
+        for widget in (self.speak_button, self.live_check):
             widget.configure(state="disabled" if busy else "normal")
+        # While Navya works the box stays open: what you send is a note that steers it.
+        self.run_button.configure(text="Add note ➤" if busy else "Send ➤")
+        self.placeholder.configure(text=_BUSY_HINT if busy else _IDLE_HINT)
         for widget in (self.pause_button, self.resume_button, self.stop_button):
             widget.configure(state="normal" if busy else "disabled")
         if busy:
@@ -932,6 +1001,9 @@ class NavyaApp:
 
     def start(self) -> None:
         goal = self.goal.get("1.0", "end").strip()
+        if self._busy and goal:
+            self._steer(goal)
+            return
         if self._busy or not goal:
             return
         self.chat.user(goal)
@@ -947,6 +1019,21 @@ class NavyaApp:
             self._events.put(("done", self.session.run(goal, mode, live)))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _steer(self, text: str) -> None:
+        """Send a follow-up to the task that is running (Skydive-style steering)."""
+
+        outcome = self.session.steer(text)
+        if outcome == "noted":
+            self.chat.user(text)
+            self.goal.delete("1.0", "end")
+            self._composer_changed()
+            self.chat.activity("Got it. I'll use that at my next step.", "info")
+        elif outcome == "fixed plan":
+            self.chat.activity("Simple mode follows a fixed plan, so I can't change course "
+                               "mid-way. Press Stop, then send this as a new request.", "warning")
+        else:
+            self.status.set("I'm listening or busy; send that once I'm done.")
 
     def speak(self) -> None:
         if self._busy:
@@ -1095,6 +1182,8 @@ class NavyaApp:
                     if answered.is_set():
                         continue
                     self.chat.activity("Waiting for your OK…", "warning")
+                    if self.root.state() in {"iconic", "withdrawn"}:
+                        self.root.deiconify()  # the approval window belongs to it
                     if self.conversation.get():
                         def listen_approval(
                             req: ApprovalRequest = request,
@@ -1128,6 +1217,8 @@ class NavyaApp:
                     self._show_notice(*value)
                 elif kind == "summon":
                     self.summon()
+                elif kind == "quickbar":
+                    self.toggle_quickbar()
                 elif kind == "fill":
                     self._fill(value)
                 elif kind == "conversation_end":

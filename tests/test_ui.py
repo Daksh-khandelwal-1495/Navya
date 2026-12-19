@@ -772,3 +772,66 @@ def test_greeting_follows_the_clock() -> None:
 
     assert [greeting(h) for h in (8, 14, 19, 2)] == [
         "Good morning!", "Good afternoon!", "Good evening!", "Hi there, night owl!"]
+
+
+def test_typing_while_navya_works_steers_it(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui._set_busy(True)
+    assert str(ui.run_button.cget("state")) == "normal"  # you can still send a note
+    assert "note" in ui.placeholder.cget("text").lower()
+    ui.session.steer = lambda text: "noted"  # type: ignore[method-assign]
+    ui.goal.insert("1.0", "use the other file")
+    ui.start()
+    assert ("user", "use the other file") in ui.chat.entries
+    assert ui.goal.get("1.0", "end").strip() == ""
+    assert any("next step" in text for role, text in ui.chat.entries if role == "activity")
+
+    ui.session.steer = lambda text: "fixed plan"  # type: ignore[method-assign]
+    ui.goal.insert("1.0", "stop after this")
+    ui.start()
+    assert ui.goal.get("1.0", "end").strip() == "stop after this"  # kept for you
+    assert "Simple mode" in ui.chat.entries[-1][1]
+    ui._set_busy(False)
+    assert "note" not in ui.placeholder.cget("text").lower()
+
+
+def test_quick_bar_runs_a_task_without_the_big_window(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    bar = ui.quickbar
+    assert not bar.visible
+    ui.toggle_quickbar()
+    assert bar.visible
+    bar.entry.insert(0, "List the files in my workspace")
+    bar.send()
+    assert bar.entry.get() == ""
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert bar.message.get().startswith("Done")  # the reply shows under the bar
+    assert ("user", "List the files in my workspace") in ui.chat.entries  # and in the chat
+    bar.hide()
+    assert not bar.visible
+
+
+def test_quick_bar_steers_a_running_task(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui._set_busy(True)
+    ui.session.steer = lambda text: "noted"  # type: ignore[method-assign]
+    ui.toggle_quickbar()
+    ui.quickbar.entry.insert(0, "use the other file")
+    ui.quickbar.send()
+    assert ("user", "use the other file") in ui.chat.entries
+    assert "next step" in ui.quickbar.message.get()
+    ui._set_busy(False)
+    ui.quickbar.hide()
+
+
+def test_quick_bar_sits_at_the_top_centre(root, tmp_path: Path) -> None:
+    from navya.ui.quickbar import bar_geometry
+
+    x, y, width = bar_geometry(screen_width=1920, scale=1.0)
+    assert y < 40 and abs((x + width / 2) - 960) <= 1 and 500 <= width <= 900

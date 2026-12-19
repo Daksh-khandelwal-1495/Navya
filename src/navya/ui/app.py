@@ -527,7 +527,6 @@ class NavyaApp:
     def _build(self) -> None:
         root = self.root
         apply_theme(root)
-        style = ttk.Style(root)
         self._style_labels()
         root.title("Navya")
         root.geometry(f"{int(1080 * self._scale)}x{int(700 * self._scale)}")

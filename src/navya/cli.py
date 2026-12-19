@@ -197,6 +197,7 @@ def build_controller(
     )
     controller.task_end_hooks.append(desktop.clear_grants)
     controller.memory = memory_store  # type: ignore[attr-defined]  # matched facts for "my ..."
+    controller.desktop = desktop  # type: ignore[attr-defined]  # Spotlight hooks onto it
     return controller
 
 

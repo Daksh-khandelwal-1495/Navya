@@ -50,7 +50,10 @@ def capture_primary_display() -> ScreenshotImage:
     factory = getattr(mss, "MSS", None) or mss.mss
     with factory() as session:
         primary_monitor = session.monitors[1]
-        pixels = session.grab(primary_monitor)
+        from navya import capture_guard
+
+        with capture_guard.hidden():
+            pixels = session.grab(primary_monitor)
         return cast(ScreenshotImage, Image.frombytes("RGB", pixels.size, pixels.rgb))
 
 

@@ -624,3 +624,21 @@ def test_privacy_xray_button_opens_live_shield_window(root, tmp_path: Path, monk
     assert "1 private window" in ui.xray_window.status.get()
     ui.xray_window.close()
     ui.close()
+
+
+def test_spotlight_switch_and_receipt_window(root, tmp_path: Path) -> None:
+    from PIL import Image
+
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path, spotlight=True)
+    try:
+        assert ui.spotlight is not None and ui.spotlight.enabled
+        ui.spotlight_check.invoke()
+        assert ui.spotlight.enabled is False
+        card = tmp_path / "receipt.png"
+        Image.new("RGB", (1080, 900), "#111318").save(card)
+        ui.show_receipt(card)
+        assert ui.receipt_window is not None and ui.receipt_window.winfo_exists()
+    finally:
+        ui.close()

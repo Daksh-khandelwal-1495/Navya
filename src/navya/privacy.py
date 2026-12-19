@@ -119,7 +119,10 @@ def capture_private_safe() -> Any:
     factory = getattr(mss, "MSS", None) or mss.mss
     with factory() as session:
         monitor = session.monitors[1]
-        pixels = session.grab(monitor)
+        from navya import capture_guard
+
+        with capture_guard.hidden():  # never Navya's own overlays
+            pixels = session.grab(monitor)
         image = Image.frombytes("RGB", pixels.size, pixels.rgb)
         origin = (int(monitor["left"]), int(monitor["top"]))
     return redact(image, private_rects(visible_windows(), origin))
@@ -136,5 +139,8 @@ def capture_rect_private_safe(rect: tuple[int, int, int, int]) -> Any:
         pass
     from PIL import ImageGrab
 
-    image = ImageGrab.grab(bbox=rect, all_screens=True)
+    from navya import capture_guard
+
+    with capture_guard.hidden():
+        image = ImageGrab.grab(bbox=rect, all_screens=True)
     return redact(image, private_rects(visible_windows(), (rect[0], rect[1])))

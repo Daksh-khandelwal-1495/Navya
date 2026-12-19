@@ -21,6 +21,7 @@ from navya.memory import MemoryStore
 from navya.schedule import ScheduleStore, brief, describe
 from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
+from navya.spotlight import Spotlight, spotlight_enabled
 from navya.ui.notice import Notice
 from navya.ui.palette import ACCENT, BAD, BG, CARD, MUTED, OK, SURFACE, TEXT, WARN
 from navya.ui.palette import dark_title_bar as _dark_title_bar
@@ -129,6 +130,7 @@ class NavyaApp:
         schedule_every_ms: int = 20_000,
         teach_run: Callable[[], Any] | None = None,
         find_app: Callable[[str], tuple[str, str] | None] | None = None,
+        spotlight: bool | None = None,
     ) -> None:
         self.speaker = speaker
         self.root = root
@@ -136,10 +138,18 @@ class NavyaApp:
         self.confirm = confirm or (lambda t, m: messagebox.askyesno(t, m, default="no"))
         self.approval_dialog = approval_dialog or self._approval_window
         self._events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.spotlight_on = tk.BooleanVar(root, value=spotlight_enabled() if spotlight is None
+                                          else spotlight)
+        self.spotlight = self._make_spotlight(root)
+        self.receipt_window: tk.Toplevel | None = None
+        self.receipt_path: Path | None = None
+        self.show_receipts = os.environ.get("NAVYA_RECEIPTS", "1") != "0"
+        self._receipt_image: Any = None
         self.session = UiSession(
             lambda text, kind: self._events.put(("log", (text, kind))),
             self._approve_from_worker,
             base_dir,
+            spotlight=self.spotlight,
         )
         settings = Settings.default(base_dir)
         self._history_store = TaskHistory(
@@ -202,6 +212,66 @@ class NavyaApp:
             self.xray_window = None
         self._schedule_lock.release()
         self.overlay.destroy()
+        if self.spotlight is not None:
+            close = getattr(self.spotlight.view, "close", None)
+            if close is not None:
+                close()
+
+    def _make_spotlight(self, root: tk.Misc) -> Spotlight | None:
+        """The on-screen Spotlight; its switch can turn it off at any time."""
+
+        try:
+            from navya.ui.spotlight_view import TkSpotlightView, virtual_screen
+
+            view = TkSpotlightView(root, post=lambda job: self._events.put(("call", job)))
+        except (tk.TclError, OSError, AttributeError):
+            return None
+        light = Spotlight(view, screen=virtual_screen)
+        light.enabled = self.spotlight_on.get()
+        self.spotlight_on.trace_add("write", lambda *_a: setattr(
+            light, "enabled", self.spotlight_on.get()))
+        return light
+
+    def show_receipt(self, path: Path) -> None:
+        """Show the Task Receipt card, with Save and Open folder."""
+
+        from PIL import Image, ImageTk
+
+        if self.receipt_window is not None and self.receipt_window.winfo_exists():
+            self.receipt_window.destroy()
+        window = tk.Toplevel(self.root, bg=BG)
+        window.title("Task receipt")
+        window.transient(self.root)
+        self.receipt_window = window
+        with Image.open(path) as image:
+            limit = int(window.winfo_screenheight() * 0.72)
+            scale = min(1.0, limit / image.height, 720 * self._scale / image.width)
+            shown = image.resize((int(image.width * scale), int(image.height * scale)),
+                                 Image.Resampling.LANCZOS)
+        self._receipt_image = ImageTk.PhotoImage(shown)
+        tk.Label(window, image=self._receipt_image, bg=BG).pack(padx=16, pady=(16, 8))
+        row = ttk.Frame(window, padding=(16, 0, 16, 16))
+        row.pack(fill="x")
+        ttk.Button(row, text="Close", command=window.destroy).pack(side="right")
+        ttk.Button(row, text="Open folder", command=lambda: os.startfile(path.parent)).pack(
+            side="right", padx=8)
+        ttk.Button(row, text="Save a copy…", style="Accent.TButton",
+                   command=lambda: self._save_receipt_copy(path)).pack(side="right")
+        ttk.Label(row, text="Share it: it shows what Navya did and what left your PC.",
+                  style="Muted.TLabel").pack(side="left")
+        try:
+            _dark_title_bar(window)
+        except (OSError, AttributeError, tk.TclError):
+            pass
+
+    def _save_receipt_copy(self, path: Path) -> None:
+        from tkinter import filedialog
+
+        target = filedialog.asksaveasfilename(parent=self.receipt_window, defaultextension=".png",
+                                              initialfile=path.name,
+                                              filetypes=[("PNG image", "*.png")])
+        if target:
+            Path(target).write_bytes(path.read_bytes())
 
     def open_xray(self) -> None:
         """Open the live Privacy X-Ray viewer showing what Navya sees."""
@@ -559,6 +629,9 @@ class NavyaApp:
         self.conversation_check = ttk.Checkbutton(
             options, text="Conversation", variable=self.conversation, style="Switch.TCheckbutton")
         self.conversation_check.pack(side="right")
+        self.spotlight_check = ttk.Checkbutton(
+            options, text="Spotlight", variable=self.spotlight_on, style="Switch.TCheckbutton")
+        self.spotlight_check.pack(side="right", padx=16)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
@@ -863,7 +936,16 @@ class NavyaApp:
             while not self._events.empty():
                 kind, value = self._events.get_nowait()
                 if kind == "log":
+                    if value[1] == "receipt":
+                        self.receipt_path = Path(value[0])
+                        self._write("Task receipt ready (what Navya did and what left your PC).",
+                                    "info")
+                        if self.show_receipts:
+                            self.show_receipt(self.receipt_path)
+                        continue
                     self._write(*value)
+                elif kind == "call":
+                    value()
                 elif kind == "approve":
                     request, answered, settle = value
                     if answered.is_set():

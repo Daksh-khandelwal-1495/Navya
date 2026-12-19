@@ -232,10 +232,12 @@ class PywinautoWhatsApp:
 
         from PIL import ImageGrab
 
+        from navya import capture_guard
         from navya.tools.ocr import windows_ocr_lines
 
-        shot = ImageGrab.grab(bbox=(rect.left - 10, rect.top - pad, rect.right, rect.bottom + pad),
-                              all_screens=True)
+        with capture_guard.hidden():
+            shot = ImageGrab.grab(bbox=(rect.left - 10, rect.top - pad, rect.right, rect.bottom + pad),
+                                  all_screens=True)
         shot = shot.resize((shot.width * 2, shot.height * 2))
         return " ".join(line.text for line in windows_ocr_lines(shot))
 
@@ -267,7 +269,11 @@ class PywinautoWhatsApp:
 
         names = [str(i.element_info.name or "") for i in self._items()]
         rect = self._window().wrapper_object().rectangle()
-        shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom), all_screens=True)
+        from navya import capture_guard
+
+        with capture_guard.hidden():
+            shot = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom),
+                                  all_screens=True)
         return [*names, *(line.text for line in windows_ocr_lines(shot))]
 
 

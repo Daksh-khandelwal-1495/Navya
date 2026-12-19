@@ -66,7 +66,10 @@ def capture_primary_screen() -> tuple[Image.Image, tuple[int, int]]:
     factory = getattr(mss, "MSS", None) or mss.mss
     with factory() as session:
         monitor = session.monitors[1]
-        pixels = session.grab(monitor)
+        from navya import capture_guard
+
+        with capture_guard.hidden():  # never Navya's own overlays
+            pixels = session.grab(monitor)
         image = Image.frombytes("RGB", pixels.size, pixels.rgb)
         origin = (int(monitor["left"]), int(monitor["top"]))
     return image, origin

@@ -409,16 +409,22 @@ class PywinautoBackend:
             _BUSY_APPS[_window_pid(handle)] = outcome.future
 
     def pointer_element(self) -> dict[str, Any] | None:
+        from navya import capture_guard
+
         try:
-            return cast(dict[str, Any] | None, self._uia_call(_pywinauto_pointer_element))
+            with capture_guard.hidden():  # the overlay must not be what is "under the pointer"
+                return cast(dict[str, Any] | None, self._uia_call(_pywinauto_pointer_element))
         except Exception:  # noqa: BLE001 - nothing readable under the pointer
             return None
 
     def element_at(self, x: int, y: int) -> dict[str, Any] | None:
         """The control at a screen point, its window, and whether it is a password field."""
 
+        from navya import capture_guard
+
         try:
-            return cast(dict[str, Any] | None, self._uia_call(lambda: _pywinauto_element_at(x, y)))
+            with capture_guard.hidden():
+                return cast(dict[str, Any] | None, self._uia_call(lambda: _pywinauto_element_at(x, y)))
         except Exception:  # noqa: BLE001 - nothing readable there
             return None
 
@@ -463,6 +469,21 @@ class PywinautoBackend:
 
     def highlight(self, rect: tuple[int, int, int, int]) -> None:
         _highlight_rect(rect)
+
+    def control_rect(self, handle: int, control_name: str | None) -> tuple[int, int, int, int] | None:
+        """Screen rectangle of a control (or of the window when no name is given)."""
+
+        def run() -> tuple[int, int, int, int] | None:
+            target = self._window(handle) if not control_name else self._control(
+                handle, control_name, visible_only=True)
+            rect = target.rectangle()
+            return (rect.left, rect.top, rect.right, rect.bottom)
+
+        try:
+            outcome = self._uia_call(run)
+        except Exception:  # noqa: BLE001 - display only
+            return None
+        return outcome if isinstance(outcome, tuple) else None
 
     def click_point(self, x: int, y: int) -> None:
         from pywinauto import mouse
@@ -693,6 +714,8 @@ class DesktopService:
             (0.5 if wait_seconds > 0 else 0.0) if change_wait_seconds is None else change_wait_seconds
         )
         self._backend = backend
+        # Spotlight: called with the target rectangle (or None) just before acting.
+        self.on_target: Callable[[tuple[int, int, int, int] | None], None] | None = None
         self.allowed_apps = dict(allowed_apps or DEFAULT_APP_ALLOWLIST)
         self.app_processes = {
             app: APP_PROCESSES.get(app, frozenset({exe.casefold()}))
@@ -859,6 +882,7 @@ class DesktopService:
         label, rect = found
         before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
+        self._show_target(handle, rect=rect)
         self._verify_foreground_now(handle)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
@@ -901,6 +925,7 @@ class DesktopService:
                                      "locate it again.")
         before = {w.handle: w for w in self._backend.windows()}
         self._backend.highlight(rect)
+        self._show_target(handle, rect=rect)
         self._verify_foreground_now(handle)
         self._backend.click_point((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
         self._pending_change.add(handle)
@@ -1026,11 +1051,26 @@ class DesktopService:
                 f"Target window is no longer in the foreground (found {found!r}); stopping."
             )
 
+    def _show_target(self, handle: int, control_name: str | None = None,
+                     rect: tuple[int, int, int, int] | None = None) -> None:
+        """Tell Spotlight where the next action lands (a control, or the whole window)."""
+
+        if self.on_target is None:
+            return
+        if rect is None:
+            locate = getattr(self._backend, "control_rect", None)
+            try:
+                rect = locate(handle, control_name) if locate is not None else None
+            except Exception:  # noqa: BLE001 - only for display
+                rect = None
+        self.on_target(rect)
+
     def click(self, window_title: str, control_name: str) -> dict[str, Any]:
         """Click a named control in the foreground allowlisted window."""
 
         handle = self._check_target(window_title)
         before = {w.handle: w for w in self._backend.windows()}
+        self._show_target(handle, control_name)
         self._backend.click(handle, control_name)
         self._pending_change.add(handle)
         return self._note_new_windows({"clicked": control_name}, before, handle)
@@ -1072,6 +1112,7 @@ class DesktopService:
                                      "is how you stop Navya).")
         handle = self._check_target(window_title)
         before = {w.handle: w for w in self._backend.windows()}
+        self._show_target(handle)
         self._verify_foreground_now(handle)
         self._backend.press_keys(handle, list(keys))
         self._pending_change.add(handle)
@@ -1083,6 +1124,7 @@ class DesktopService:
         if direction not in {"up", "down", "left", "right"} or not 1 <= amount <= 50:
             raise DesktopAccessError("Scroll up, down, left or right by 1 to 50.")
         handle = self._check_target(window_title)
+        self._show_target(handle)
         self._verify_foreground_now(handle)
         self._backend.scroll(handle, direction, amount)
         self._pending_change.add(handle)
@@ -1118,6 +1160,7 @@ class DesktopService:
         if _CREDENTIAL_WORDS.search(control_name):
             raise DesktopAccessError("Refusing to type into a credential field.")
         before = self._read_field(handle, control_name)
+        self._show_target(handle, control_name)
         self._backend.type_text(handle, control_name, text)
         self._pending_change.add(handle)
         # Read the field back: keystrokes can be dropped or repeated by some apps.

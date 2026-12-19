@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -40,13 +41,27 @@ def default_mode() -> str:
     return MODES[0]
 
 
+def _model_label(model: Any) -> str:
+    """'Nemotron Ultra', 'qwen2.5:3b'... for the receipt."""
+
+    inner = getattr(model, "strong", model)
+    name = str(getattr(inner, "model", "") or type(inner).__name__)
+    if "nemotron" in name.lower():
+        return "Nemotron"
+    return name.split("/")[-1][:30]
+
+
 class UiSession:
     """Runs one task at a time and reports through ``emit(text, kind)``."""
 
-    def __init__(self, emit: Emit, approve: Approver, base_dir: Path | None = None) -> None:
+    def __init__(self, emit: Emit, approve: Approver, base_dir: Path | None = None,
+                 spotlight: Any = None) -> None:
         self.emit = emit
         self.approve = approve
         self.base_dir = base_dir
+        self.spotlight = spotlight  # shows each step on screen (navya.spotlight.Spotlight)
+        self.last_receipt: Path | None = None
+        self.last_receipt_data: Any = None
         self._token: CancellationToken | None = None
         self.history: list[dict[str, str]] = []
         self.last_answer = ""
@@ -77,6 +92,11 @@ class UiSession:
             approver=self.approve if live else None,
             observer=lambda message: self.emit(message, "step"),
         )
+        if self.spotlight is not None:
+            controller.step_hooks.append(self.spotlight.step)
+            desktop = getattr(controller, "desktop", None)
+            if desktop is not None:
+                desktop.on_target = self.spotlight.target
         return controller
 
     def run(self, goal: str, mode: str, live: bool) -> str:
@@ -110,6 +130,8 @@ class UiSession:
         finally:
             if watcher is not None:
                 watcher.stop()
+            if self.spotlight is not None:
+                self.spotlight.finish()
 
     def _run_task(
         self, goal: str, kind: str, name: str, live: bool, controller: TaskController,
@@ -122,6 +144,8 @@ class UiSession:
         plan: TaskPlan
         result: TaskResult
         answer = ""
+        started = time.monotonic()
+        model_label, remote = "Rules (on this PC)", False
         if kind == "plan":
             plan = cli.make_planner(name).plan(goal)
             count = len(plan.steps)
@@ -135,6 +159,8 @@ class UiSession:
         else:
             infos = [t for t in cli.tool_infos(controller.registry) if t.name != "system.echo"]
             model = cli.make_model(name, infos)
+            remote = bool(getattr(model, "remote", True))
+            model_label = _model_label(model)
             if name == "cloud":
                 self.emit("Your task and tool results are sent to a remote model.", "warning")
             outcome = Agent(model, controller, infos).run(goal, self._token, history=self.history)
@@ -153,4 +179,22 @@ class UiSession:
             self.emit(f"Model's answer (unverified): {self.last_answer}", "answer")
         if result.error:
             self.emit(result.error, "error")
+        self._receipt(plan, result, settings, model_label, remote, time.monotonic() - started, answer)
         return result.state.value
+
+    def _receipt(self, plan: TaskPlan, result: TaskResult, settings: Any, model: str,
+                 remote: bool, seconds: float, answer: str) -> None:
+        """Save a Task Receipt card; a failure here never fails the task."""
+
+        from navya.receipt import build_receipt, render_receipt, save_receipt
+
+        try:
+            data = build_receipt(plan, result, settings.data_dir / "audit.jsonl", model=model,
+                                 remote=remote,
+                                 seconds=seconds, answer=answer)
+            path = save_receipt(render_receipt(data), settings.data_dir / "receipts")
+        except Exception as exc:  # noqa: BLE001
+            self.emit(f"Could not make the task receipt: {scrub(str(exc))}", "warning")
+            return
+        self.last_receipt, self.last_receipt_data = path, data
+        self.emit(str(path), "receipt")

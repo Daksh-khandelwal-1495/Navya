@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -186,6 +187,8 @@ class TaskController:
         skill_packs: list[Any] | None = None,
     ) -> None:
         self.observer = observer
+        # Called with (tool, arguments) just before each step runs, e.g. by Spotlight.
+        self.step_hooks: list[Callable[[str, dict[str, Any]], None]] = []
         self.skill_packs = list(skill_packs or [])  # enabled user skills (navya.skillpacks)
         self.task_end_hooks: list[Callable[[], Any]] = []  # e.g. end per-task app grants
         self.settings = settings
@@ -308,6 +311,10 @@ class TaskController:
                 return stop(
                     call, TaskState.FAILED, decision.reason, "rejected", "blocked", decision.risk
                 )
+
+            for hook in list(self.step_hooks):
+                with contextlib.suppress(Exception):  # display/overlay only: never fails the task
+                    hook(call.name, dict(call.arguments))
 
             if self.settings.dry_run and definition.side_effecting:
                 message = "Dry-run: side-effecting implementation was not invoked."

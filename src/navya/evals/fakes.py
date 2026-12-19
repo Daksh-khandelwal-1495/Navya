@@ -178,6 +178,15 @@ class FakeDesktop:
     def focus(self, handle: int) -> None:
         self.front = next((w for w in self._windows if w.handle == handle), self.front)
 
+    def control_rect(self, handle: int, control_name: str | None) -> tuple[int, int, int, int]:
+        """Made-up but stable screen positions, for Spotlight."""
+
+        if not control_name:
+            return (100, 100, 900, 700)
+        names = [c["name"] for c in self.list_controls(handle)]
+        row = names.index(control_name) if control_name in names else 0
+        return (120, 140 + 30 * row, 320, 164 + 30 * row)
+
     def list_controls(self, handle: int) -> list[dict[str, str]]:
         if handle == _CALC:
             return [{"name": f"Display is {self.display}", "control_type": "Text"}] + [

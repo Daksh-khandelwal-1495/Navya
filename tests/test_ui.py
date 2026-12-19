@@ -160,6 +160,7 @@ def test_every_button_is_fully_visible(root, tmp_path: Path, size: str) -> None:
         root.geometry(size)
     root.attributes("-alpha", 0.0)
     root.deiconify()
+    ui._set_busy(True)  # Pause, Resume and Stop show while Navya works
     root.update()
     right_edge = root.winfo_rootx() + root.winfo_width()
     for button in (
@@ -168,6 +169,7 @@ def test_every_button_is_fully_visible(root, tmp_path: Path, size: str) -> None:
     ):
         assert button.winfo_width() >= button.winfo_reqwidth(), button.cget("text")
         assert button.winfo_rootx() + button.winfo_width() <= right_edge, button.cget("text")
+    ui._set_busy(False)
 
 
 def test_history_sidebar_lists_runs_and_refills_the_task(root, tmp_path: Path) -> None:
@@ -203,8 +205,10 @@ def test_activity_marks_done_skipped_and_failed_steps(root, tmp_path: Path) -> N
     ui.run_button.invoke()
     pump(root, lambda: ui.status.get().startswith("Finished"))
     log = ui.log.get("1.0", "end")
-    assert "✓ workspace.list_files" in log
-    assert "– workspace.create_text_file: not done (dry run)" in log
+    assert "○ Looking through your files  · workspace.list_files" in log
+    assert "✓ Files: " in log and "· workspace.list_files" in log
+    assert "– Writing a file: skipped, dry run  · workspace.create_text_file" in log
+    assert "Plan (" not in log  # the steps show the plan
 
 
 def test_ai_status_is_shown(root, tmp_path: Path) -> None:
@@ -642,3 +646,92 @@ def test_spotlight_switch_and_receipt_window(root, tmp_path: Path) -> None:
         assert ui.receipt_window is not None and ui.receipt_window.winfo_exists()
     finally:
         ui.close()
+
+
+# ----- chat view ---------------------------------------------------------
+def test_chat_view_keeps_a_conversation(root) -> None:
+    from navya.ui.chat import ChatView
+
+    chat = ChatView(root)
+    chat.user("What files are in my workspace?")
+    chat.begin_turn("DRY RUN")
+    chat.activity("workspace.list_files", "step")
+    chat.activity("workspace.list_files: 2 files", "result")
+    chat.end_turn("completed")
+    chat.navya("You have 2 files.")
+    roles = [role for role, _ in chat.entries]
+    assert roles == ["user", "activity", "activity", "navya"]
+    assert chat.groups[0].header_text() == "▸ 1 step · done"
+    assert "You have 2 files." in chat.get("1.0", "end")
+    assert "✓ 2 files  · workspace.list_files" in chat.get("1.0", "end")
+
+
+def test_finished_steps_fold_into_a_summary_you_can_open(root) -> None:
+    from navya.ui.chat import ChatView
+
+    chat = ChatView(root)
+    chat.begin_turn("DRY RUN")
+    for n in range(3):
+        chat.activity(f"workspace.step_{n}", "step")
+    chat.end_turn("completed")
+    group = chat.groups[-1]
+    assert not group.open and group.header_text() == "▸ 3 steps · done"
+    group.toggle()
+    assert group.open and group.header_text().startswith("▾ 3 steps")
+
+
+def test_copy_a_bubble_with_right_click(root) -> None:
+    from navya.ui.chat import ChatView
+
+    chat = ChatView(root)
+    bubble = chat.navya("Copy me")
+    bubble.copy()
+    assert root.clipboard_get() == "Copy me"
+
+
+def test_window_is_a_chat(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    assert ui.chat.entries[0][0] == "navya"  # the greeting
+    ui.goal.insert("1.0", "List the files in my workspace")
+    ui.goal.bind("<Return>")  # Enter sends
+    ui._on_enter(None)
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    roles = [role for role, _ in ui.chat.entries]
+    assert ("user", "List the files in my workspace") in ui.chat.entries
+    assert ui.goal.get("1.0", "end").strip() == ""  # the box is cleared once sent
+    assert "activity" in roles and roles[-1] == "navya"
+    assert ui.chat.entries[-1][1].startswith("Done")
+
+
+def test_shift_enter_adds_a_line_instead_of_sending(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.goal.insert("1.0", "first line")
+    ui.goal.event_generate("<Shift-Return>")
+    root.update()
+    assert ui.goal.get("1.0", "end").strip() == "first line"
+    assert not any(role == "user" for role, _ in ui.chat.entries)
+
+
+def test_dry_run_reply_says_how_to_do_it_for_real(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.goal.insert("1.0", "Create a file named a.txt with text: hi")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert "Allow real actions" in ui.chat.entries[-1][1]
+
+
+def test_new_conversation_clears_the_chat(root, tmp_path: Path) -> None:
+    from navya.ui.app import EXAMPLES, NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    ui.chat.user("hello")
+    ui.new_chat_button.invoke()
+    assert [role for role, _ in ui.chat.entries] == ["navya"]
+    ui.example_buttons[0].invoke()
+    assert ui.goal.get("1.0", "end").strip() == EXAMPLES[0][1]

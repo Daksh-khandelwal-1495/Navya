@@ -57,7 +57,7 @@ navya ui
 
 Prefer a double-click icon? Run `powershell -ExecutionPolicy Bypass -File .\scripts\make-shortcuts.ps1` once: it adds a **Navya** shortcut to your Desktop and Start menu that opens the window without a console.
 
-Type a task, pick one from **Try**, reuse one from **Recent tasks**, or press **Speak** and check the transcript. Choose Simple, Local AI or Cloud AI, and press Run. Real actions stay off until you tick **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop sit beside Run.
+The window is a chat. Type a message at the bottom and press Enter (Shift+Enter for a new line), tap a suggestion, reuse a **Recent task**, or press 🎤 and check the transcript. Navya replies in the conversation: each task's steps appear in plain words ("Looking through your files") in a panel that folds into one line when the task ends, followed by Navya's answer and a **View receipt** button. Right-click any message to copy it; **＋ New chat** starts over. Choose Simple, Local AI or Cloud AI under the message box. Real actions stay off until you turn on **Allow real actions**, and each one opens an approval dialog. Pause, Resume and Stop appear above the message box while Navya works.
 
 Screen reading (`screen.read_text`, or "read the text on my screen") uses the built-in Windows OCR and returns Markdown: lines at the same height become table rows, so tables on screen stay tables. It and `navya listen` uses the built-in Windows speech recogniser. Both run on your machine.
 

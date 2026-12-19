@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -22,8 +23,9 @@ from navya.schedule import ScheduleStore, brief, describe
 from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
 from navya.spotlight import Spotlight, spotlight_enabled
+from navya.ui.chat import ChatView
 from navya.ui.notice import Notice
-from navya.ui.palette import ACCENT, BAD, BG, CARD, MUTED, OK, SURFACE, TEXT, WARN
+from navya.ui.palette import ACCENT, BAD, BG, CARD, MUTED, OK, TEXT
 from navya.ui.palette import dark_title_bar as _dark_title_bar
 from navya.ui.session import MODES, UiSession, default_mode
 from navya.voice import listen_once
@@ -39,6 +41,7 @@ EXAMPLES = (
 )
 STATE_ICON = {"completed": "✓", "failed": "✕", "cancelled": "■", "needs_user_input": "…"}
 MARKS = {"step": "  ○ ", "result": "  ✓ ", "skipped": "  – ", "error": "  ✕ ", "warning": "  ! "}
+_TOOL_PREFIX = re.compile(r"^[a-z_]+\.[a-z_]+: ")
 
 
 def default_ai_status() -> str:
@@ -509,6 +512,11 @@ class NavyaApp:
         ttk.Label(header, text="Navya", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="local desktop agent", style="Muted.TLabel").pack(
             side="left", padx=10, pady=(8, 0))
+        self.new_chat_button = ttk.Button(header, text="＋  New chat",
+                                          command=self.new_conversation)
+        self.new_chat_button.pack(side="left", padx=(18, 0))
+        self.teach_button = ttk.Button(header, text="Teach by showing", command=self.teach)
+        self.teach_button.pack(side="left", padx=(6, 0))
         self.badge = tk.Label(header, font=(FONT, 9, "bold"), padx=12, pady=4)
         self.badge.pack(side="right")
         self.xray_button = ttk.Button(header, text="Privacy X-Ray", command=self.open_xray)
@@ -592,30 +600,53 @@ class NavyaApp:
         self.cancel_schedule_button = ttk.Button(scheduled, text="Cancel selected",
                                                  command=self._cancel_selected)
         self.cancel_schedule_button.pack(anchor="e")
-        ttk.Label(frame, text="TRY", style="Section.TLabel").pack(anchor="w")
-        self.example_buttons: list[ttk.Button] = []
-        for label, goal in EXAMPLES:
-            button = ttk.Button(frame, text=label, command=self._filler(goal))
-            button.pack(fill="x", pady=(6, 0))
-            self.example_buttons.append(button)
 
     def _build_main(self, main: ttk.Frame) -> None:
         main.columnconfigure(0, weight=1)
-        main.rowconfigure(4, weight=1)
+        main.rowconfigure(0, weight=1)
 
-        box = ttk.Frame(main)
-        box.grid(row=0, column=0, sticky="ew")
-        self.speak_button = ttk.Button(box, text="🎤  Speak", command=self.speak)
-        self.speak_button.pack(side="right", fill="y", padx=(10, 0))
-        self.goal = tk.Text(box, width=1, height=3, bg=CARD, fg=TEXT, insertbackground=TEXT,
-                            relief="flat", wrap="word", font=(FONT, 12), padx=14, pady=12,
-                            highlightthickness=1, highlightbackground=CARD,
-                            highlightcolor=ACCENT)
-        self.goal.pack(side="left", fill="x", expand=True)
+        self.chat = ChatView(main, self._scale)
+        self.chat.grid(row=0, column=0, sticky="nsew")
+        self.log = self.chat  # older callers read the conversation with get()
+
+        # Shown only while Navya works.
+        self.busy_bar = ttk.Frame(main)
+        self.progress = ttk.Progressbar(self.busy_bar, mode="indeterminate")
+        self.progress.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        self.stop_button = ttk.Button(self.busy_bar, text="■  Stop", command=self.session.stop,
+                                      state="disabled")
+        self.stop_button.pack(side="right")
+        self.resume_button = ttk.Button(self.busy_bar, text="Resume", command=self.session.resume,
+                                        state="disabled")
+        self.resume_button.pack(side="right", padx=6)
+        self.pause_button = ttk.Button(self.busy_bar, text="Pause", command=self.session.pause,
+                                       state="disabled")
+        self.pause_button.pack(side="right")
+
+        self.composer = tk.Frame(main, bg=CARD, highlightthickness=1, highlightbackground=CARD,
+                                 highlightcolor=ACCENT)
+        self.composer.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        self.run_button = ttk.Button(self.composer, text="Send  ➤", style="Accent.TButton",
+                                     command=self.start)
+        self.run_button.pack(side="right", padx=(6, 10), pady=10)
+        self.speak_button = ttk.Button(self.composer, text="🎤", width=3, command=self.speak)
+        self.speak_button.pack(side="right", pady=10)
+        self.goal = tk.Text(self.composer, width=1, height=2, bg=CARD, fg=TEXT,
+                            insertbackground=TEXT, relief="flat", wrap="word", font=(FONT, 12),
+                            padx=14, pady=10, highlightthickness=0)
+        self.goal.pack(side="left", fill="both", expand=True)
+        self.placeholder = tk.Label(self.composer, text="Message Navya…   Enter to send · "
+                                    "Shift+Enter for a new line", bg=CARD, fg=MUTED,
+                                    font=(FONT, 11), cursor="xterm")
+        self.placeholder.bind("<Button-1>", lambda _e: self.goal.focus_set())
+        self.goal.bind("<Return>", self._on_enter)
         self.goal.bind("<Control-Return>", self._on_enter)
+        self.goal.bind("<Shift-Return>", lambda _e: None)  # a new line, as usual
+        self.goal.bind("<KeyRelease>", lambda _e: self._composer_changed(), add="+")
+        self.goal.bind("<<Modified>>", lambda _e: self._composer_changed(), add="+")
 
         options = ttk.Frame(main)
-        options.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        options.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         for label, value in zip(MODE_LABELS, MODES, strict=True):
             ttk.Radiobutton(options, text=label, value=value, variable=self.mode,
                             style="Toggle.TButton").pack(side="left", padx=(0, 4))
@@ -625,58 +656,51 @@ class NavyaApp:
         self.live_check.pack(side="right")
         self.voice_check = ttk.Checkbutton(options, text="Speak replies", variable=self.speak_replies,
                                            style="Switch.TCheckbutton")
-        self.voice_check.pack(side="right", padx=16)
+        self.voice_check.pack(side="right", padx=12)
         self.conversation_check = ttk.Checkbutton(
             options, text="Conversation", variable=self.conversation, style="Switch.TCheckbutton")
         self.conversation_check.pack(side="right")
         self.spotlight_check = ttk.Checkbutton(
             options, text="Spotlight", variable=self.spotlight_on, style="Switch.TCheckbutton")
-        self.spotlight_check.pack(side="right", padx=16)
-
-        actions = ttk.Frame(main)
-        actions.grid(row=2, column=0, sticky="ew", pady=(12, 0))
-        self.run_button = ttk.Button(actions, text="▶  Run", style="Accent.TButton",
-                                     command=self.start)
-        self.run_button.pack(side="left")
-        ttk.Label(actions, text="Ctrl+Enter", style="Muted.TLabel").pack(side="left", padx=10)
-        self.new_chat_button = ttk.Button(actions, text="New conversation",
-                                          command=self.session.new_conversation)
-        self.new_chat_button.pack(side="left", padx=(6, 0))
-        self.teach_button = ttk.Button(actions, text="Teach by showing", command=self.teach)
-        self.teach_button.pack(side="left", padx=(6, 0))
-        self.stop_button = ttk.Button(actions, text="■  Stop", command=self.session.stop,
-                                      state="disabled")
-        self.stop_button.pack(side="right")
-        self.resume_button = ttk.Button(actions, text="Resume", command=self.session.resume,
-                                        state="disabled")
-        self.resume_button.pack(side="right", padx=6)
-        self.pause_button = ttk.Button(actions, text="Pause", command=self.session.pause,
-                                       state="disabled")
-        self.pause_button.pack(side="right")
-
-        self.progress = ttk.Progressbar(main, mode="indeterminate")
-        self.progress.grid(row=3, column=0, sticky="ew", pady=(12, 8))
-
-        area = ttk.Frame(main)
-        area.grid(row=4, column=0, sticky="nsew")
-        self.log = tk.Text(area, width=1, height=1, bg=SURFACE, fg=TEXT, relief="flat",
-                           wrap="word", font=(FONT, 10), padx=16, pady=12, state="disabled",
-                           highlightthickness=0, spacing1=2, spacing3=2)
-        scroll = ttk.Scrollbar(area, command=self.log.yview)
-        self.log.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.log.pack(side="left", fill="both", expand=True)
-        for kind, colour in {"info": MUTED, "step": ACCENT, "result": OK, "skipped": WARN,
-                             "warning": WARN, "error": BAD}.items():
-            self.log.tag_configure(kind, foreground=colour)
-        self.log.tag_configure("heading", font=(FONT, 11, "bold"), spacing1=14, spacing3=4)
-        self.log.tag_configure("answer", background=CARD, lmargin1=12, lmargin2=12,
-                               rmargin=12, spacing1=8, spacing3=8, font=(FONT, 11))
+        self.spotlight_check.pack(side="right", padx=12)
         ttk.Label(main, textvariable=self.status, style="Muted.TLabel").grid(
-            row=5, column=0, sticky="w", pady=(8, 0))
-        self._write("Dry run is on: read-only steps run, but nothing changes until you turn on "
-                    "“Allow real actions”.", "info")
+            row=4, column=0, sticky="w", pady=(6, 0))
+        self._turn: list[tuple[str, str]] = []
+        self._turn_answer, self._turn_live, self._turn_receipt = False, False, False
+        self._welcome()
+        self._composer_changed()
         self.goal.focus_set()
+
+    def _welcome(self) -> None:
+        self.chat.navya(
+            "Hi, I'm Navya. Tell me what to do on your PC and I'll show you each step as I "
+            "go. Anything that changes something waits for your OK.",
+            note="Dry run is on: I only preview changes until you turn on “Allow real actions”.",
+        )
+        self.example_buttons = self.chat.chips(
+            [(label, self._filler(goal)) for label, goal in EXAMPLES])
+
+    def new_conversation(self) -> None:
+        if self._busy:
+            return
+        self.session.new_conversation()
+        self.chat.clear()
+        self._welcome()
+        self.goal.focus_set()
+
+    def _composer_changed(self) -> None:
+        self.goal.edit_modified(False)
+        empty = not self.goal.get("1.0", "end-1c")
+        if empty:
+            self.placeholder.place(in_=self.goal, x=14, y=10)
+        else:
+            self.placeholder.place_forget()
+        try:
+            counted = self.goal.count("1.0", "end", "displaylines")
+            lines = int(counted[0]) if counted else 2
+        except (tk.TclError, TypeError, IndexError):
+            lines = 2
+        self.goal.configure(height=max(2, min(6, lines)))
 
     def _layout(self, force: bool = False) -> None:
         wide = self.root.winfo_width() >= 900 * self._scale or (
@@ -701,15 +725,54 @@ class NavyaApp:
             text = text[3:]
         if kind in {"step", "warning", "heading"} and hasattr(self, "overlay_text"):
             self.overlay_text.set(text.strip()[:80])
+        if text.startswith("New conversation:"):
+            return  # the fresh chat already says so
         if kind == "heading":
-            text = "\n" + text
-        elif kind == "answer":
-            text = text.replace("Model's answer (unverified): ", "Answer (from the model, "
-                                "check against the steps above)\n")
-        self.log.configure(state="normal")
-        self.log.insert("end", MARKS.get(kind, "") + text + "\n", kind)
-        self.log.configure(state="disabled")
-        self.log.see("end")
+            self.chat.begin_turn(text.split(" - ", 1)[0])
+            return
+        if kind == "answer":
+            answer = text.removeprefix("Model's answer (unverified): ")
+            self.chat.navya(answer, note="From the AI model: check it against the steps above.")
+            self._turn_answer = True
+            return
+        if self._busy or self.chat.group is not None:
+            self.chat.activity(text.strip(), kind)
+            self._turn.append((kind, text.strip()))
+        elif kind in {"warning", "error"}:
+            self.chat.navya(f"⚠  {text}")
+        else:
+            self.chat.navya(text)
+
+    def _summary(self, state: str) -> str:
+        def last(*kinds: str) -> str:
+            text = next((t for k, t in reversed(self._turn) if k in kinds), "")
+            return _TOOL_PREFIX.sub("", text)
+
+        problem = last("error", "warning")
+        if state == "completed":
+            if any(k == "skipped" for k, _ in self._turn) and not self._turn_live:
+                return ("I only previewed this, so nothing changed: dry run is on. Turn on "
+                        "“Allow real actions” and send it again to do it for real.")
+            done = last("result")
+            return f"Done. {done[:1].upper()}{done[1:]}" if done else "Done."
+        if state == "cancelled":
+            return "Stopped. Nothing more was done."
+        if state == "needs_user_input":
+            return f"I've stopped here. {problem}" if problem else (
+                "I've stopped here: I need your OK or a few more details to go on.")
+        return f"I couldn't finish that. {problem}" if problem else "I couldn't finish that."
+
+    def _finish_turn(self, state: str) -> None:
+        self.chat.end_turn(state)
+        buttons = []
+        if self._turn_receipt and self.receipt_path is not None:
+            path = self.receipt_path
+            buttons.append(("View receipt", lambda: self.show_receipt(path)))
+        if not self._turn_answer:
+            self.chat.navya(self._summary(state), buttons=buttons)
+        elif buttons:
+            self.chat.navya("Here's the receipt: what I did and what left your PC.",
+                            buttons=buttons)
 
     def _filler(self, goal: str) -> Callable[[], None]:
         return lambda: self._fill(goal)
@@ -784,16 +847,23 @@ class NavyaApp:
         for widget in (self.pause_button, self.resume_button, self.stop_button):
             widget.configure(state="normal" if busy else "disabled")
         if busy:
+            self.busy_bar.grid(row=1, column=0, sticky="ew", pady=(8, 0))
             self.progress.start(12)
             self.overlay_text.set("Working...")
         else:
             self.progress.stop()
+            self.busy_bar.grid_remove()
         self._show_overlay(busy)
 
     def start(self) -> None:
         goal = self.goal.get("1.0", "end").strip()
         if self._busy or not goal:
             return
+        self.chat.user(goal)
+        self.goal.delete("1.0", "end")
+        self._composer_changed()
+        self._turn, self._turn_answer, self._turn_receipt = [], False, False
+        self._turn_live = self.live.get()
         self._set_busy(True)
         self.status.set("Working...")
         mode, live = self.mode.get(), self.live.get()
@@ -938,8 +1008,7 @@ class NavyaApp:
                 if kind == "log":
                     if value[1] == "receipt":
                         self.receipt_path = Path(value[0])
-                        self._write("Task receipt ready (what Navya did and what left your PC).",
-                                    "info")
+                        self._turn_receipt = True
                         if self.show_receipts:
                             self.show_receipt(self.receipt_path)
                         continue
@@ -950,6 +1019,7 @@ class NavyaApp:
                     request, answered, settle = value
                     if answered.is_set():
                         continue
+                    self.chat.activity("Waiting for your OK…", "warning")
                     if self.conversation.get():
                         def listen_approval(
                             req: ApprovalRequest = request,
@@ -974,6 +1044,7 @@ class NavyaApp:
                         answered.set()
                 elif kind == "done":
                     self._set_busy(False)
+                    self._finish_turn(value)
                     self.status.set(f"Finished: {value.replace('_', ' ')}.")
                     self._refresh_history()
                     if self.speak_replies.get():
@@ -986,6 +1057,7 @@ class NavyaApp:
                     self._fill(value)
                 elif kind == "conversation_end":
                     self._set_busy(False)
+                    self.chat.end_turn("completed")
                     self.status.set("Conversation ended.")
                     self._refresh_history()
                 elif kind == "ai":

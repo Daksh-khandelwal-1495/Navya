@@ -1073,3 +1073,79 @@ def test_settings_private_apps_list_takes_effect(root, tmp_path: Path, monkeypat
         assert privacy.is_private(WindowInfo(1, "Tax return 2026 - Excel", "excel.exe"))
     finally:
         privacy.set_user_private([])
+
+
+def _seed_history(tmp_path: Path, goal: str, days: int) -> None:
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+
+    from navya.history import TaskHistory
+    from navya.schemas import TaskPlan, TaskResult, TaskState, ToolCall, ToolResult
+
+    history = TaskHistory(tmp_path / "data" / "history.db")
+    for n in range(days):
+        plan = TaskPlan(task_id=uuid4(), goal=goal, summary="s",
+                        steps=[ToolCall(name="system.time", arguments={}, expected_outcome="o")])
+        result = TaskResult(task_id=plan.task_id, state=TaskState.COMPLETED,
+                            results=[ToolResult(tool_name="system.time", success=True,
+                                                message="ok")])
+        history.record(plan, result, datetime.now().astimezone() - timedelta(days=n + 1))
+
+
+def test_new_chat_shows_suggestions_from_your_history(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    _seed_history(tmp_path, "What time is it?", 3)
+    ui = NavyaApp(root, base_dir=tmp_path)
+    assert [b.cget("text") for b in ui.suggestion_buttons] == ["★  What time is it?"]
+    ui.suggestion_buttons[0].invoke()
+    assert ui.goal.get("1.0", "end-1c") == "What time is it?"  # filled, not run
+
+
+def test_no_suggestions_row_without_history(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    assert ui.suggestion_buttons == []
+
+
+def test_third_day_reply_offers_a_routine(root, tmp_path: Path) -> None:
+    from navya.ui.app import NavyaApp
+
+    _seed_history(tmp_path, "What time is it?", 2)
+    asked: list[str] = []
+    ui = NavyaApp(root, base_dir=tmp_path,
+                  ask_text=lambda _t, _p, default: asked.append(default) or default)
+    ui.goal.insert("1.0", "What time is it?")
+    ui.run_button.invoke()
+    pump(root, lambda: ui.status.get().startswith("Finished"))
+    assert "Make it a routine" in ui.turn_buttons
+    ui.turn_buttons["Make it a routine"]()
+    assert asked and asked[0].startswith("every day at ")
+    assert [i["text"] for i in ui._schedule.items()] == ["What time is it?"]
+
+
+def test_text_size_setting_resizes_the_chat_at_once(root, tmp_path: Path) -> None:
+    from tkinter import font as tkfont
+
+    from navya.ui.app import NavyaApp
+
+    ui = NavyaApp(root, base_dir=tmp_path)
+    bubble = ui.chat.navya("Hello there")
+
+    def size(widget) -> int:
+        return abs(int(tkfont.nametofont(str(widget.cget("font"))).cget("size")))
+
+    normal_bubble, normal_box = size(bubble.label), size(ui.goal)
+    ui.open_settings()
+    panel = ui.settings_panel
+    assert panel is not None
+    panel.text_size.set("x-large")
+    panel.save()
+    assert ui.prefs.text_size == "x-large"
+    assert size(bubble.label) > normal_bubble and size(ui.goal) > normal_box
+    later = ui.chat.navya("A new message")
+    assert size(later.label) == size(bubble.label)
+
+    again = NavyaApp(root, base_dir=tmp_path)  # remembered next time
+    assert again.prefs.text_size == "x-large"

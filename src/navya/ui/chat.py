@@ -6,12 +6,42 @@ import re
 import sys
 import tkinter as tk
 from collections.abc import Callable, Sequence
+from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Any
 
 from navya.ui.palette import current as C
 
 FONT = "Segoe UI"
+
+# Text size (Settings): named fonts, so changing the size updates every widget at once.
+TEXT_SIZES = {"small": 0.9, "normal": 1.0, "large": 1.15, "x-large": 1.3}
+_BASE = {"bubble": (11, "normal"), "name": (10, "bold"), "note": (8, "normal"),
+         "header": (9, "bold"), "step": (9, "normal"), "composer": (12, "normal"),
+         "hint": (11, "normal")}
+
+
+def _fonts(widget: tk.Misc) -> dict[str, Any]:
+    top = widget.nametowidget(".")  # fonts belong to one Tcl interpreter: keep them on its root
+    return top.__dict__.setdefault("_navya_fonts", {"factor": 1.0})  # type: ignore[no-any-return]
+
+
+def chat_font(widget: tk.Misc, kind: str) -> tkfont.Font:
+    fonts = _fonts(widget)
+    if kind not in fonts:
+        size, weight = _BASE[kind]
+        fonts[kind] = tkfont.Font(root=widget, family=FONT,
+                                  weight="bold" if weight == "bold" else "normal",
+                                  size=round(size * fonts["factor"]))
+    return fonts[kind]  # type: ignore[no-any-return]
+
+
+def set_text_size(widget: tk.Misc, name: str) -> None:
+    fonts = _fonts(widget)
+    fonts["factor"] = TEXT_SIZES.get(name, 1.0)
+    for kind, font in fonts.items():
+        if kind != "factor":
+            font.configure(size=round(_BASE[kind][0] * fonts["factor"]))
 MARKS = {"step": "○ ", "result": "✓ ", "skipped": "– ", "error": "✕ ", "warning": "! "}
 COLOURS = {"step": "ACCENT", "result": "OK", "skipped": "WARN", "warning": "WARN",
            "error": "BAD", "info": "MUTED"}
@@ -88,17 +118,17 @@ class Bubble:
         row.pack(fill="x", padx=chat.px(18), pady=(chat.px(6), chat.px(6)))
         if not mine:
             avatar = tk.Label(row, text="N", bg=C["ACCENT"], fg=C["AVATAR_FG"], width=2,
-                              font=(FONT, 10, "bold"))
+                              font=chat_font(row, "name"))
             avatar.pack(side="left", anchor="n", padx=(0, chat.px(10)), pady=(chat.px(2), 0))
         body = tk.Frame(row, bg=C["USER_BG"] if mine else C["CARD"])
         body.pack(side="right" if mine else "left", anchor="e" if mine else "w")
         self.label = tk.Label(body, text=text, bg=body["bg"], fg="white" if mine else C["TEXT"],
-                              font=(FONT, 11), justify="left", anchor="w",
+                              font=chat_font(body, "bubble"), justify="left", anchor="w",
                               padx=chat.px(14), pady=chat.px(9))
         self.label.pack(anchor="w")
         chat.wrapped.append(self.label)
         if note:
-            tk.Label(body, text=note, bg=body["bg"], fg=C["MUTED"], font=(FONT, 8), justify="left",
+            tk.Label(body, text=note, bg=body["bg"], fg=C["MUTED"], font=chat_font(body, "note"), justify="left",
                      padx=chat.px(14)).pack(anchor="w", pady=(0, chat.px(8)))
         if buttons:
             bar = tk.Frame(body, bg=body["bg"])
@@ -128,8 +158,8 @@ class StepGroup:
         tk.Frame(self.box, bg=C["ACCENT"], width=chat.px(3)).pack(side="left", fill="y")
         inner = tk.Frame(self.box, bg=C["GROUP_BG"])
         inner.pack(side="left", fill="x", expand=True, padx=chat.px(10), pady=chat.px(6))
-        self.header = tk.Label(inner, bg=C["GROUP_BG"], fg=C["MUTED"], font=(FONT, 9, "bold"),
-                               cursor="hand2", anchor="w")
+        self.header = tk.Label(inner, bg=C["GROUP_BG"], fg=C["MUTED"],
+                               font=chat_font(inner, "header"), cursor="hand2", anchor="w")
         self.header.pack(anchor="w", fill="x")
         self.header.bind("<Button-1>", lambda _e: self.toggle())
         self.body = tk.Frame(inner, bg=C["GROUP_BG"])
@@ -154,7 +184,8 @@ class StepGroup:
         self.lines += 1
         self.steps += kind == "step"
         label = tk.Label(self.body, text=MARKS.get(kind, "  ") + text, bg=C["GROUP_BG"],
-                         fg=C[COLOURS.get(kind, "TEXT")], font=(FONT, 9), justify="left", anchor="w")
+                         fg=C[COLOURS.get(kind, "TEXT")], font=chat_font(self.body, "step"),
+                         justify="left", anchor="w")
         label.pack(anchor="w", fill="x")
         self.chat.wrapped.append(label)
 

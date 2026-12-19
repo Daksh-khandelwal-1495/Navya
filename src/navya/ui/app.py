@@ -26,7 +26,7 @@ from navya.scheduler import Scheduler, SchedulerLock
 from navya.speech import speak
 from navya.spotlight import Spotlight, spotlight_enabled
 from navya.tools.desktop import set_pointer_speed
-from navya.ui.chat import ChatView, friendly
+from navya.ui.chat import ChatView, chat_font, friendly, set_text_size
 from navya.ui.notice import Notice
 from navya.ui.palette import (
     ACCENT,
@@ -216,6 +216,7 @@ class NavyaApp:
         self.teach_review: tk.Toplevel | None = None
         self.xray_window: Any = None
         self._data_dir = settings.data_dir
+        self._workspace_root = settings.workspace_root
         self.live = tk.BooleanVar(root, value=False)
         self.mode = tk.StringVar(root, value=default_mode())
         self.speak_replies = tk.BooleanVar(root, value=False)
@@ -790,17 +791,26 @@ class NavyaApp:
         self.speak_button = ttk.Button(self.composer, text="🎤", width=3, command=self.speak)
         self.speak_button.pack(side="right", pady=10)
         self.goal = tk.Text(self.composer, width=1, height=2, bg=CARD, fg=TEXT,
-                            insertbackground=TEXT, relief="flat", wrap="word", font=(FONT, 12),
+                            insertbackground=TEXT, relief="flat", wrap="word",
+                            font=chat_font(self.composer, "composer"),
                             padx=14, pady=10, highlightthickness=0)
         self.goal.pack(side="left", fill="both", expand=True)
         self.placeholder = tk.Label(self.composer, text=_IDLE_HINT, bg=CARD, fg=MUTED,
-                                    font=(FONT, 11), cursor="xterm")
+                                    font=chat_font(self.composer, "hint"), cursor="xterm")
         self.placeholder.bind("<Button-1>", lambda _e: self.goal.focus_set())
         self.goal.bind("<Return>", self._on_enter)
         self.goal.bind("<Control-Return>", self._on_enter)
         self.goal.bind("<Shift-Return>", lambda _e: None)  # a new line, as usual
         self.goal.bind("<KeyRelease>", lambda _e: self._composer_changed(), add="+")
         self.goal.bind("<<Modified>>", lambda _e: self._composer_changed(), add="+")
+        from navya.ui.slash import SlashMenu
+
+        self.slash = SlashMenu(self.root, self.composer, self._scale)
+        self.slash.on_pick = self.run_slash
+        self.goal.bind("<Up>", lambda _e: self._slash_key(-1))
+        self.goal.bind("<Down>", lambda _e: self._slash_key(1))
+        self.goal.bind("<Tab>", lambda _e: self._slash_key(0))
+        self.goal.bind("<Escape>", lambda _e: self._slash_key(None), add="+")
 
         options = ttk.Frame(main)
         options.grid(row=3, column=0, sticky="ew", pady=(10, 0))
@@ -873,6 +883,9 @@ class NavyaApp:
         from navya.privacy import set_user_private
 
         set_user_private(self.prefs.private_apps)
+        set_text_size(self.root, self.prefs.text_size)
+        if hasattr(self, "chat"):
+            self.chat.scroll_region()  # bubbles grew or shrank
 
     def open_settings(self) -> None:
         if self.settings_panel is not None:
@@ -926,6 +939,15 @@ class NavyaApp:
             "step as I go. Anything that changes something waits for your OK.",
             note="Dry run is on: I only preview changes until you turn on “Allow real actions”.",
         )
+        from navya.suggest import suggestions
+
+        try:
+            mine = suggestions(self._history_store, routines=self._routines())
+        except Exception:  # noqa: BLE001 - suggestions are a nicety; never block the window
+            mine = []
+        self.suggestion_buttons = self.chat.chips(
+            [(f"★  {s.goal if len(s.goal) <= 48 else s.goal[:47] + '…'}", self._filler(s.goal))
+             for s in mine]) if mine else []
         self.example_buttons = self.chat.chips(
             [(label, self._filler(goal)) for label, goal in EXAMPLES])
 
@@ -950,6 +972,9 @@ class NavyaApp:
         except (tk.TclError, TypeError, IndexError):
             lines = 2
         self.goal.configure(height=max(2, min(6, lines)))
+        slash = getattr(self, "slash", None)
+        if slash is not None:
+            slash.update(self.goal.get("1.0", "end-1c"))
 
     def _layout(self, force: bool = False) -> None:
         wide = self.root.winfo_width() >= 900 * self._scale or (
@@ -1028,7 +1053,15 @@ class NavyaApp:
         if entry is not None and self.session.undo_journal is not None:
             journal = self.session.undo_journal
             buttons.append(("↶ Undo", lambda: self.undo_task(journal, entry.id)))
-        self.turn_buttons = {label.removeprefix("↶ "): action for label, action in buttons}
+        if state == "completed" and (goal := getattr(self, "_turn_goal", "")):
+            from navya.suggest import routine_hint
+
+            hint = routine_hint(self._history_store, goal, routines=self._routines())
+            if hint:
+                buttons.append(("⟳ Make it a routine",
+                                lambda: self._make_routine(goal, hint)))
+        self.turn_buttons = {label.removeprefix("↶ ").removeprefix("⟳ "): action
+                             for label, action in buttons}
         if not self._turn_answer:
             summary = self._summary(state)
             self.chat.navya(summary, buttons=buttons)
@@ -1165,7 +1198,10 @@ class NavyaApp:
         elif action == "routine":
             self._make_routine(goal)
 
-    def _make_routine(self, goal: str) -> None:
+    def _routines(self) -> list[str]:
+        return [str(i["text"]) for i in self._schedule.items() if i.get("kind") == "routine"]
+
+    def _make_routine(self, goal: str, suggested: str = "every day at 9 am") -> None:
         from datetime import datetime
 
         from navya.schedule import ScheduleError
@@ -1173,7 +1209,7 @@ class NavyaApp:
         when = self.ask_text("Make it a routine",
                              f"When should Navya do this?\n\n“{goal}”\n\n"
                              "For example: every day at 9 am, every weekday at 6 pm, every "
-                             "Monday at 10.", "every day at 9 am")
+                             "Monday at 10.", suggested)
         if not when or not when.strip():
             return
         phrase = when.strip()
@@ -1199,8 +1235,64 @@ class NavyaApp:
             self._fill(str(self.history.item(selected[0], "values")[1]))
 
     def _on_enter(self, _event: object) -> str:
-        self.start()
+        from navya.ui.slash import COMMANDS
+
+        typed = self.goal.get("1.0", "end-1c").strip().casefold()
+        chosen = self.slash.selected() if self.slash.visible else ""
+        if not chosen and typed in {c.name for c in COMMANDS}:
+            chosen = typed
+        if chosen:
+            self.run_slash(chosen)
+        else:
+            self.start()
         return "break"
+
+    def _slash_key(self, step: int | None) -> str | None:
+        """Arrow keys move in the slash menu, Tab runs, Esc closes; else keys work as usual."""
+
+        if not self.slash.visible:
+            return None
+        if step is None:
+            self.slash.hide()
+        elif step == 0:
+            self.run_slash(self.slash.selected())
+        else:
+            self.slash.move(step)
+        return "break"
+
+    def run_slash(self, name: str) -> None:
+        self.slash.hide()
+        self.goal.delete("1.0", "end")
+        self._composer_changed()
+        requests = {"/recap": "What did you do for me this week?",
+                    "/clipboard": "What's on my clipboard?", "/stop-watching": "Stop watching"}
+        if name in requests:
+            if self._busy:
+                self.status.set("Wait for the current task to finish first.")
+                return
+            self.goal.insert("1.0", requests[name])
+            self.start()
+            return
+        actions: dict[str, Callable[[], None]] = {
+            "/undo": self.undo_last, "/new": self.new_conversation,
+            "/theme": self.toggle_theme, "/settings": self.open_settings,
+            "/welcome": self.open_welcome, "/quickbar": self.toggle_quickbar,
+        }
+        action = actions.get(name)
+        if action is not None:
+            action()
+
+    def undo_last(self) -> None:
+        from navya.undo import UndoJournal
+
+        if self._workspace_root is None:
+            return
+        journal = UndoJournal(self._workspace_root, self._data_dir / "undo")
+        entry = journal.last()
+        if entry is None:
+            self.chat.navya("Nothing to undo: the last task didn't change any files.")
+            return
+        self.undo_task(journal, entry.id)
 
     # ----- actions ------------------------------------------------------
     def toggle_live(self) -> None:
@@ -1241,6 +1333,7 @@ class NavyaApp:
         self.goal.delete("1.0", "end")
         self._composer_changed()
         self._turn, self._turn_answer, self._turn_receipt = [], False, False
+        self._turn_goal = goal
         self._turn_live = self.live.get()
         self._set_busy(True)
         self.status.set("Working...")

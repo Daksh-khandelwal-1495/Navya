@@ -181,3 +181,25 @@ what it may never look at.
    messages sent and more, from the history kept on this PC (real steps only, no estimates).
 
 Phase 11 done 2026-12-19: a watch on Calculator, a tray notification, a clipboard round trip and a recap of real history checked live.
+
+
+## 7. Phase 12: Navya fits the way you work
+
+Navya now does a lot; Phase 12 makes it quicker to reach and more comfortable to use every day,
+learning from your own history on this PC (never a model, never the cloud).
+
+1. ✅ **Smart suggestions:** the new-chat screen shows a "For you" row built from what you
+   actually ask, favouring what you usually ask around this time of day. Requests that only
+   send messages are never suggested. When you've asked the same thing on three different
+   days, the reply offers **Make it a routine**.
+2. ✅ **Slash commands:** type `/` in the message box for a short menu: `/undo`, `/recap`,
+   `/clipboard`, `/stop-watching`, `/new`, `/theme`, `/settings`, `/welcome`, `/quickbar`.
+   Arrow keys pick, Enter runs, Esc closes.
+3. ✅ **Text size:** Small, Normal, Large or Extra large in Settings, applied to the chat at
+   once, for comfort and accessibility.
+4. **Save my week as a report:** "Save my week as a report" writes the recap and the list of
+   tasks to a Markdown file in your workspace (undoable like every file change).
+5. **What did I approve?:** a list of your approvals and denials from the audit log, with
+   what each one was for, in the Privacy X-Ray window.
+
+12.1 to 12.3 done 2026-12-19 (checked on screen with sample history). Next: 12.4 and 12.5.

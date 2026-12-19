@@ -9,6 +9,7 @@ from typing import Any
 
 THEMES = ("dark", "light")
 POINTER_SPEEDS = {"instant": 0.0, "normal": 0.25, "slow": 0.7}  # seconds per glide
+TEXT_SIZES = ("small", "normal", "large", "x-large")
 BRAINS = ("Simple commands (no AI)", "Local AI agent", "Cloud AI agent")
 _MAX_INSTRUCTIONS = 2000
 _MAX_PRIVATE = 50
@@ -22,6 +23,7 @@ class Preferences:
         self.welcomed, self.mode = False, ""
         self.notifications = True
         self.private_apps: list[str] = []
+        self.text_size = "normal"
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -47,6 +49,8 @@ class Preferences:
                 if word and word.casefold() not in {k.casefold() for k in kept}:
                     kept.append(word)
             self.private_apps = kept
+        if values.get("text_size") in TEXT_SIZES:
+            self.text_size = values["text_size"]
         if isinstance(values.get("notifications"), bool):
             self.notifications = values["notifications"]
         if values.get("mode") in BRAINS:
@@ -61,6 +65,7 @@ class Preferences:
                 "auto_resume": self.auto_resume, "pointer_speed": self.pointer_speed,
                 "welcomed": self.welcomed, "mode": self.mode,
                 "notifications": self.notifications, "private_apps": self.private_apps,
+                "text_size": self.text_size,
             }, indent=2), encoding="utf-8")
         except OSError:
             pass  # a read-only data folder only loses the preference

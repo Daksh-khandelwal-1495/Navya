@@ -56,6 +56,15 @@ class SettingsPanel:
             ttk.Radiobutton(speeds, text=label, value=value, variable=self.pointer_speed,
                             style="Toggle.TButton").pack(side="left", padx=(0, 6))
 
+        ttk.Label(body, text="TEXT SIZE", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
+        self.text_size = tk.StringVar(self.window, value=prefs.text_size)
+        sizes = ttk.Frame(body)
+        sizes.pack(anchor="w")
+        for label, value in (("Small", "small"), ("Normal", "normal"), ("Large", "large"),
+                             ("Extra large", "x-large")):
+            ttk.Radiobutton(sizes, text=label, value=value, variable=self.text_size,
+                            style="Toggle.TButton").pack(side="left", padx=(0, 6))
+
         ttk.Label(body, text="SHORTCUTS", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
         ttk.Label(body, text=shortcuts, style="Muted.TLabel", wraplength=460,
                   justify="left").pack(anchor="w")
@@ -92,7 +101,8 @@ class SettingsPanel:
                           auto_resume=bool(self.auto_resume.get()),
                           notifications=bool(self.notifications.get()),
                           private_apps=self.private_apps.get("1.0", "end").splitlines(),
-                          pointer_speed=self.pointer_speed.get())
+                          pointer_speed=self.pointer_speed.get(),
+                          text_size=self.text_size.get())
         self.apply()
         self.cancel()
 
